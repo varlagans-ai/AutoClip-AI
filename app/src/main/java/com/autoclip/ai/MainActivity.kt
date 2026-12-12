@@ -423,17 +423,15 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
                 onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
                 transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
             } else emptyList()
-            val hook = if (hookEnabled) {
-                onProgress("Klip ${index + 1}/${clips.size}: mencari hook pembuka...")
-                findHookWithGemini(apiKey, captions, clip.reason)
-            } else null
-            if (socialTextEnabled) {
-                onProgress("Klip ${index + 1}/${clips.size}: membuat judul, caption & hashtag...")
+            var hook: String? = null
+            if (hookEnabled || socialTextEnabled) {
+                onProgress("Klip ${index + 1}/${clips.size}: membuat hook dan metadata dalam satu permintaan AI...")
                 try {
-                    val social = createSocialMetadataWithGemini(apiKey, captions, clip.reason, hook)
-                    saveSocialMetadata(context, index + 1, social)
+                    val extras = createClipExtrasWithGemini(apiKey, captions, clip.reason, hookEnabled, socialTextEnabled)
+                    hook = extras.optString("hook").takeIf { it.isNotBlank() && it != "null" }
+                    if (socialTextEnabled) saveSocialMetadata(context, index + 1, extras)
                 } catch (_: Exception) {
-                    onProgress("Klip ${index + 1}: metadata gagal dibuat; ekspor video tetap dilanjutkan.")
+                    onProgress("Klip ${index + 1}: hook/metadata gagal dibuat; ekspor video tetap dilanjutkan.")
                 }
             }
             onProgress("Klip ${index + 1}/${clips.size}: render vertikal 9:16...")
@@ -757,65 +755,39 @@ private class TimedCaptionOverlay(private val captions: List<CaptionRange>, priv
 
 
 
-private fun createSocialMetadataWithGemini(apiKey: String, captions: List<CaptionRange>, reason: String, hook: String?): JSONObject {
+private fun createClipExtrasWithGemini(
+    apiKey: String,
+    captions: List<CaptionRange>,
+    reason: String,
+    includeHook: Boolean,
+    includeSocial: Boolean
+): JSONObject {
     val transcript = captions.joinToString(" ") { it.text }.take(5000)
-    val prompt = """Buat metadata posting video pendek berbahasa Indonesia. Judul spesifik dan menarik, caption natural 1-2 kalimat, 5-8 hashtag relevan. Jangan clickbait palsu atau mengarang fakta. Kembalikan HANYA JSON: {"title":"...","caption":"...","hashtags":["#...","#..."]}.
-Alasan klip: $reason
-Hook: ${hook.orEmpty()}
-Transkrip: $transcript"""
-    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+    val prompt = """Buat keluaran untuk klip video pendek berbahasa Indonesia. Jangan mengarang fakta.
+Alasan momen: $reason
+Transkrip: $transcript
+Kebutuhan:
+- hook: \${if (includeHook) "buat satu kalimat hook maksimal 8 kata, spesifik, menarik, bukan clickbait palsu." else "isi string kosong."}
+- metadata: \${if (includeSocial) "buat judul spesifik, caption natural 1-2 kalimat, dan 5-8 hashtag relevan." else "isi title dan caption dengan string kosong serta hashtags dengan array kosong."}
+Kembalikan HANYA JSON valid dengan bentuk: {"hook":"","title":"","caption":"","hashtags":[]}"""
+    val request = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
     val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
         setRequestProperty("Content-Type", "application/json")
     }
-    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-    val code = conn.responseCode
-    val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-    conn.disconnect()
-    if (code !in 200..299) error("Metadata AI HTTP $code")
-    val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: error("Metadata AI kosong")
-    val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
-    val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: error("Format metadata tidak valid")
-    return JSONObject(json)
-}
-
-private fun saveSocialMetadata(context: android.content.Context, index: Int, data: JSONObject) {
-    val title = data.optString("title", "Klip menarik").take(100)
-    val caption = data.optString("caption", "").take(500)
-    val tags = data.optJSONArray("hashtags") ?: JSONArray()
-    val hashtags = (0 until tags.length()).map { tags.optString(it) }.filter { it.startsWith("#") }.take(10)
-    val content = "JUDUL\\n$title\\n\\nCAPTION\\n$caption\\n\\nHASHTAG\\n${hashtags.joinToString(" ")}\\n"
-    val values = ContentValues().apply {
-        put(MediaStore.Downloads.DISPLAY_NAME, "AutoClip_${index}_caption.txt")
-        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.RELATIVE_PATH, "Download/AutoClip AI")
-    }
-    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Tidak bisa membuat file caption")
     try {
-        context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(content) } ?: error("Tidak bisa menyimpan caption")
-    } catch (e: Exception) {
-        context.contentResolver.delete(uri, null, null)
-        throw e
+        conn.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) error("Hook/metadata AI HTTP $code: $response")
+        val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?: error("Hook/metadata AI kosong")
+        val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
+        val json = Regex("\\\\{[\\\\s\\\\S]*\\\\}").find(answer)?.value ?: error("Format hook/metadata tidak valid")
+        return JSONObject(json)
+    } finally {
+        conn.disconnect()
     }
-}
-
-private fun findHookWithGemini(apiKey: String, captions: List<CaptionRange>, reason: String): String? {
-    val transcript = captions.joinToString(" ") { it.text }.take(5000)
-    if (transcript.isBlank()) return null
-    val prompt = "Buat SATU kalimat hook TikTok/Reels Bahasa Indonesia. Maksimal 8 kata, bikin penasaran, spesifik, bukan clickbait palsu. Tanpa emoji, tanda kutip, nomor, atau penjelasan. Keluarkan kalimat saja.\nAlasan momen: " + reason + "\nTranskrip: " + transcript
-    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-    val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
-        setRequestProperty("Content-Type", "application/json")
-    }
-    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-    val code = conn.responseCode
-    val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-    conn.disconnect()
-    if (code !in 200..299) return null
-    val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return null
-    return (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
-        .replace("\\n", " ").replace("\\r", " ").replace(Regex("\\s+"), " ").trim().take(90).takeIf { it.isNotBlank() }
 }
 
 @OptIn(UnstableApi::class)

@@ -26,6 +26,8 @@ class ClipProcessingService : Service() {
         private const val CHANNEL_ID = "autoclip_processing"
         private const val NOTIFICATION_ID = 4107
         val processingState = mutableStateOf(false)
+        val progressPercent = mutableIntStateOf(0)
+        val progressMessage = mutableStateOf("Pilih video untuk memulai proses.")
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,20 +61,27 @@ class ClipProcessingService : Service() {
         }
 
         processingState.value = true
+        progressPercent.intValue = 1
+        progressMessage.value = "Menyiapkan pemrosesan video..."
         startForeground(NOTIFICATION_ID, buildNotification("Menyiapkan pemrosesan video...", true))
         serviceScope.launch {
             try {
                 val results = analyzeAndExport(applicationContext, Uri.parse(uriText), apiKey) { message ->
-                    manager.notify(NOTIFICATION_ID, buildNotification(message, true))
+                    progressMessage.value = message
+                    progressPercent.intValue = estimateProgress(message)
+                    manager.notify(NOTIFICATION_ID, buildNotification(message + " (" + progressPercent.intValue + "%)", true))
                 }
                 val message = if (results.isEmpty()) {
                     "Proses selesai, tetapi tidak ada klip yang berhasil disimpan."
                 } else {
                     "Selesai! ${results.size} klip tersimpan di Movies/AutoClip AI."
                 }
+                progressPercent.intValue = 100
+                progressMessage.value = message
                 manager.notify(NOTIFICATION_ID, buildNotification(message, false, true))
             } catch (error: Exception) {
                 val message = error.message?.take(180) ?: "Terjadi kesalahan saat memproses video."
+                progressMessage.value = "Gagal: $message"
                 manager.notify(NOTIFICATION_ID, buildNotification("Gagal: $message", false, true))
             } finally {
                 processingState.value = false
@@ -83,6 +92,27 @@ class ClipProcessingService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun estimateProgress(message: String): Int {
+        val scan = Regex("bagian (\\d+)/(\\d+)").find(message)
+        if (scan != null) {
+            val current = scan.groupValues[1].toIntOrNull() ?: 1
+            val total = scan.groupValues[2].toIntOrNull() ?: 1
+            return (5 + 35 * current / total).coerceIn(5, 40)
+        }
+        val clip = Regex("Klip (\\d+)/(\\d+)").find(message) ?: Regex("Membuat klip (\\d+)/(\\d+)").find(message)
+        if (clip != null) {
+            val current = clip.groupValues[1].toIntOrNull() ?: 1
+            val total = clip.groupValues[2].toIntOrNull() ?: 1
+            val base = 40 + 55 * (current - 1) / total
+            return when {
+                message.contains("memotong") -> base.coerceIn(40, 94)
+                message.contains("subtitle") -> (base + 12).coerceIn(40, 94)
+                message.contains("render") -> (base + 22).coerceIn(40, 94)
+                else -> base.coerceIn(40, 94)
+            }
+        }
+        return 3
+    }
     private fun buildNotification(message: String, ongoing: Boolean, completed: Boolean = false): Notification {
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),

@@ -545,6 +545,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     val fileUri = file.optString("uri")
     val mime = file.optString("mimeType", "video/mp4")
     if (name.isBlank() || fileUri.isBlank()) error("Respons upload Gemini tidak lengkap")
+    try {
     var ready = false
     for (i in 0 until 48) {
         onProgress("Google memproses video bagian $part/$totalParts (pemeriksaan ${i + 1}/48)...")
@@ -593,6 +594,28 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
 }
 
 
+
+private fun deleteGeminiFile(name: String, apiKey: String) {
+    if (name.isBlank()) return
+    var connection: HttpURLConnection? = null
+    try {
+        connection = (URL("https://generativelanguage.googleapis.com/v1beta/$name?key=$apiKey").openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 10000
+            readTimeout = 15000
+        }
+        val code = connection.responseCode
+        if (code !in 200..299 && code != 404) {
+            val message = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            android.util.Log.w("AutoClipAI", "Gemini temporary file cleanup failed ($code): $message")
+        }
+    } catch (error: Exception) {
+        android.util.Log.w("AutoClipAI", "Gemini temporary file cleanup failed", error)
+    } finally {
+        connection?.disconnect()
+    }
+}
+
 private data class CaptionRange(val startSeconds: Double, val endSeconds: Double, val text: String)
 
 private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSeconds: Long): List<CaptionRange> {
@@ -628,6 +651,7 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
     val name = file.optString("name")
     val fileUri = file.optString("uri")
     if (name.isBlank() || fileUri.isBlank()) error("File subtitle tidak terbaca")
+    try {
     var ready = false
     for (i in 0 until 36) {
         val check = URL("https://generativelanguage.googleapis.com/v1beta/$name?key=$apiKey").openConnection() as HttpURLConnection
@@ -695,6 +719,9 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
         occupiedUntil = end
     }
     return nonOverlapping
+    } finally {
+        deleteGeminiFile(name, apiKey)
+    }
 }
 
 @OptIn(UnstableApi::class)

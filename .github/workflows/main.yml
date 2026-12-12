@@ -6,6 +6,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: autoclip-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,22 +43,8 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build APK with retry
-        run: |
-          for attempt in 1 2 3 4; do
-            echo "Build attempt $attempt of 4"
-            if gradle assembleDebug --no-daemon; then
-              exit 0
-            fi
-
-            if [ "$attempt" -lt 4 ]; then
-              echo "Build failed. Waiting 60 seconds before retry..."
-              sleep 60
-            fi
-          done
-
-          echo "ERROR: Build failed after 4 attempts."
-          exit 1
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

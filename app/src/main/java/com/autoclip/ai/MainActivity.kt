@@ -101,6 +101,7 @@ fun AutoClipApp() {
     var hookTextEnabled by remember { mutableStateOf(settings.getBoolean("hook_text_enabled", true)) }
     var socialTextEnabled by remember { mutableStateOf(settings.getBoolean("social_text_enabled", true)) }
     var subtitleStyle by remember { mutableIntStateOf(settings.getInt("subtitle_style", 0)) }
+    var outputHeight by remember { mutableIntStateOf(settings.getInt("output_height", 1920)) }
     fun saveOption(key: String, value: Any) {
         val editor = settings.edit()
         when (value) { is Boolean -> editor.putBoolean(key, value); is Int -> editor.putInt(key, value) }
@@ -160,7 +161,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #52 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #53 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -229,6 +230,11 @@ fun AutoClipApp() {
                                 FilterChip(selected = subtitleStyle == 0, onClick = { subtitleStyle = 0; saveOption("subtitle_style", 0) }, label = { Text("POP BOLD") })
                                 FilterChip(selected = subtitleStyle == 1, onClick = { subtitleStyle = 1; saveOption("subtitle_style", 1) }, label = { Text("CLEAN") })
                             }
+                            Text("RESOLUSI VIDEO", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.labelSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = outputHeight == 1280, onClick = { outputHeight = 1280; saveOption("output_height", 1280) }, label = { Text("720p • lebih ringan") })
+                                FilterChip(selected = outputHeight == 1920, onClick = { outputHeight = 1920; saveOption("output_height", 1920) }, label = { Text("1080p • tajam") })
+                            }
                             Text("Pengaturan tersimpan otomatis.", color = Color(0xFF65D6B2), style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -264,6 +270,7 @@ fun AutoClipApp() {
                                 putExtra(ClipProcessingService.EXTRA_HOOK_TEXT, hookTextEnabled)
                                 putExtra(ClipProcessingService.EXTRA_SUBTITLE_STYLE, subtitleStyle)
                                 putExtra(ClipProcessingService.EXTRA_SOCIAL_TEXT, socialTextEnabled)
+                                putExtra(ClipProcessingService.EXTRA_OUTPUT_HEIGHT, outputHeight)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent)
@@ -388,7 +395,7 @@ fun AutoClipApp() {
 
 private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
 
-suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, socialTextEnabled: Boolean = true, onProgress: (String) -> Unit = {}): List<Uri> {
+suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, socialTextEnabled: Boolean = true, outputHeight: Int = 1920, onProgress: (String) -> Unit = {}): List<Uri> {
     val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
     if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
     onProgress("AI memilih ${clips.size} klip terbaik. Skor: ${clips.joinToString(", ") { it.score.toString() }}")
@@ -426,7 +433,7 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
                 }
             }
             onProgress("Klip ${index + 1}/${clips.size}: render vertikal 9:16...")
-            renderVerticalWithCaptions(context, temp, rendered, if (subtitlesEnabled) captions else emptyList(), if (hookTextEnabled) hook else null, subtitleStyle)
+            renderVerticalWithCaptions(context, temp, rendered, if (subtitlesEnabled) captions else emptyList(), if (hookTextEnabled) hook else null, subtitleStyle, outputHeight)
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -861,7 +868,7 @@ private fun detectFaceCenter(retriever: MediaMetadataRetriever, width: Int, heig
 }
 
 @OptIn(UnstableApi::class)
-private suspend fun renderVerticalWithCaptions(context: android.content.Context, input: File, output: File, captions: List<CaptionRange>, hookText: String? = null, subtitleStyle: Int = 0) {
+private suspend fun renderVerticalWithCaptions(context: android.content.Context, input: File, output: File, captions: List<CaptionRange>, hookText: String? = null, subtitleStyle: Int = 0, outputHeight: Int = 1920) {
     val meta = MediaMetadataRetriever()
     meta.setDataSource(input.absolutePath)
     val width = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -881,7 +888,7 @@ private suspend fun renderVerticalWithCaptions(context: android.content.Context,
         val center = (faceCenter?.y ?: 0f).coerceIn(-1f + half, 1f - half)
         Crop(-1f, 1f, center - half, center + half)
     }
-    val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop, Presentation.createForHeight(1920))
+    val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop, Presentation.createForHeight(outputHeight.coerceIn(720, 1920)))
     val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
     if (captions.isNotEmpty()) overlays.add(TimedCaptionOverlay(captions, subtitleStyle))
     if (!hookText.isNullOrBlank()) overlays.add(TimedHookOverlay(hookText))

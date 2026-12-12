@@ -134,7 +134,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #37 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #39 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -316,12 +316,12 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
                 onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
                 transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
             } else emptyList()
-            val hook = if (hookEnabled && hookTextEnabled) {
+            val hook = if (hookEnabled) {
                 onProgress("Klip ${index + 1}/${clips.size}: mencari hook pembuka...")
                 findHookWithGemini(apiKey, captions, clip.reason)
             } else null
             onProgress("Klip ${index + 1}/${clips.size}: render vertikal 9:16...")
-            renderVerticalWithCaptions(context, temp, rendered, if (subtitlesEnabled) captions else emptyList(), hook, subtitleStyle)
+            renderVerticalWithCaptions(context, temp, rendered, if (subtitlesEnabled) captions else emptyList(), if (hookTextEnabled) hook else null, subtitleStyle)
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -585,7 +585,7 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
 
 @OptIn(UnstableApi::class)
 private class TimedCaptionOverlay(private val captions: List<CaptionRange>, private val style: Int = 0) : CanvasOverlay(true) {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(if (style == 0) "sans-serif-black" else "sans-serif-medium", Typeface.BOLD) }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f }
     private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (style == 0) 0xDD17132F.toInt() else 0x99000000.toInt() }
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
@@ -656,7 +656,7 @@ private fun findHookWithGemini(apiKey: String, captions: List<CaptionRange>, rea
     if (code !in 200..299) return null
     val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return null
     return (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
-        .replace(Regex("[\\r\\n\\"“”]"), " ").replace(Regex("\\s+"), " ").trim().take(90).takeIf { it.isNotBlank() }
+        .replace("\\n", " ").replace("\\r", " ").replace(Regex("\\s+"), " ").trim().take(90).takeIf { it.isNotBlank() }
 }
 
 @OptIn(UnstableApi::class)

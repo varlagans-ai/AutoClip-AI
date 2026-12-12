@@ -755,6 +755,32 @@ private class TimedCaptionOverlay(private val captions: List<CaptionRange>, priv
 
 
 
+private fun saveSocialMetadata(context: android.content.Context, index: Int, data: JSONObject) {
+    val title = data.optString("title", "Klip menarik").take(100)
+    val caption = data.optString("caption", "").take(500)
+    val tags = data.optJSONArray("hashtags") ?: JSONArray()
+    val hashtags = (0 until tags.length())
+        .map { tags.optString(it).trim() }
+        .filter { it.startsWith("#") }
+        .take(10)
+    val content = "JUDUL\n$title\n\nCAPTION\n$caption\n\nHASHTAG\n${hashtags.joinToString(" ")}\n"
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, "AutoClip_${index}_caption.txt")
+        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.RELATIVE_PATH, "Download/AutoClip AI")
+    }
+    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: error("Tidak bisa membuat file caption")
+    try {
+        context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(content) }
+            ?: error("Tidak bisa menyimpan caption")
+    } catch (e: Exception) {
+        context.contentResolver.delete(uri, null, null)
+        throw e
+    }
+}
+
+
 private fun createClipExtrasWithGemini(
     apiKey: String,
     captions: List<CaptionRange>,

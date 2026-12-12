@@ -55,7 +55,7 @@ fun AutoClipApp() {
     var status by remember { mutableStateOf("Pilih video untuk mulai") }
     var isAnalyzing by remember { mutableStateOf(false) }
     var exportedUri by remember { mutableStateOf<Uri?>(null) }
-    var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
+    var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -121,7 +121,7 @@ fun AutoClipApp() {
                             Text("Gemini 2.5 Flash menganalisis isi video dan memilih momen menarik.", color = Color.White)
                             OutlinedTextField(value = apiKey, onValueChange = {
                                 apiKey = it
-                                context.getSharedPreferences("autoclip_settings", MODE_PRIVATE).edit().putString("gemini_api_key", it).apply()
+                                context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).edit().putString("gemini_api_key", it).apply()
                             }, modifier = Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
                                 placeholder = { Text("Tempel API key dari Google AI Studio") }, singleLine = true,
                                 visualTransformation = PasswordVisualTransformation())

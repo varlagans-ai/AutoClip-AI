@@ -306,13 +306,15 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
     val allClips = mutableListOf<ClipRange>()
     val chunkCount = ((totalSeconds + chunkSeconds - 1L) / chunkSeconds).toInt()
     for (chunkIndex in 0 until chunkCount) {
-        onProgress("Menganalisis bagian ${chunkIndex + 1}/$chunkCount dari video...")
         val offset = chunkIndex * chunkSeconds
         val length = minOf(chunkSeconds, totalSeconds - offset)
+        val part = chunkIndex + 1
         val chunk = File(context.cacheDir, "autoclip_scan_${System.currentTimeMillis()}_$chunkIndex.mp4")
         try {
+            onProgress("Memotong video bagian $part/$chunkCount...")
             trimMp4(context, uri, chunk, offset * 1_000_000L, (offset + length) * 1_000_000L, rotation)
-            allClips.addAll(uploadAndAnalyzeGeminiChunk(chunk, apiKey, offset, length))
+            onProgress("Potongan $part/$chunkCount siap (${chunk.length() / (1024 * 1024)} MB). Menyiapkan upload...")
+            allClips.addAll(uploadAndAnalyzeGeminiChunk(chunk, apiKey, offset, length, part, chunkCount, onProgress))
         } finally { chunk.delete() }
     }
     val selected = mutableListOf<ClipRange>()
@@ -327,7 +329,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
     return selected.sortedBy { it.startSeconds }
 }
 
-private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSeconds: Long, durationSeconds: Long): List<ClipRange> {
+private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSeconds: Long, durationSeconds: Long, part: Int, totalParts: Int, onProgress: (String) -> Unit): List<ClipRange> {
     if (!local.exists() || local.length() == 0L) error("potongan video kosong")
     val init = (URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"; connectTimeout = 30000; readTimeout = 30000; doOutput = true
@@ -352,7 +354,27 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         setRequestProperty("X-Goog-Upload-Command", "upload, finalize")
         setRequestProperty("Content-Type", "video/mp4")
     }
-    local.inputStream().use { input -> upload.outputStream.use { output -> input.copyTo(output) } }
+    onProgress("Upload bagian $part/$totalParts: 0% (0/${local.length() / (1024 * 1024)} MB)...")
+    var uploaded = 0L
+    var lastReported = -1
+    local.inputStream().use { input ->
+        upload.outputStream.use { output ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                uploaded += count
+                val percent = (uploaded * 100L / local.length()).toInt().coerceIn(0, 100)
+                if (percent >= lastReported + 5 || percent == 100) {
+                    lastReported = percent
+                    onProgress("Upload bagian $part/$totalParts: $percent% (${uploaded / (1024 * 1024)}/${local.length() / (1024 * 1024)} MB)")
+                }
+            }
+            output.flush()
+        }
+    }
+    onProgress("Upload bagian $part/$totalParts selesai. Menunggu Google memproses video...")
     val upCode = upload.responseCode
     val upBody = (if (upCode in 200..299) upload.inputStream else upload.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
     upload.disconnect()
@@ -364,6 +386,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     if (name.isBlank() || fileUri.isBlank()) error("Respons upload Gemini tidak lengkap")
     var ready = false
     for (i in 0 until 48) {
+        onProgress("Google memproses video bagian $part/$totalParts (pemeriksaan ${i + 1}/48)...")
         val check = URL("https://generativelanguage.googleapis.com/v1beta/$name?key=$apiKey").openConnection() as HttpURLConnection
         check.connectTimeout = 20000; check.readTimeout = 20000
         val status = check.responseCode
@@ -376,6 +399,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         Thread.sleep(5000)
     }
     if (!ready) error("Analisis video terlalu lama. Coba ulangi dengan jaringan stabil.")
+    onProgress("AI sedang memilih momen terbaik dari bagian $part/$totalParts...")
     val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 2 sampai 4 momen TERBAIK yang berbeda, masing-masing 15-45 detik, dengan hook kuat, tips, reaksi, cerita lucu, atau informasi bernilai. Pilih rentang kontinu, hindari jeda, intro/outro, bagian kosong, dan jangan pilih momen yang saling tumpang tindih. Waktu harus relatif terhadap awal potongan video ini (0 sampai $durationSeconds). Jangan mengarang kejadian. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"score":92,"reason":"hook kuat"}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))

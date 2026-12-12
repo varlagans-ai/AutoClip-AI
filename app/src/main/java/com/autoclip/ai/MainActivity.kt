@@ -40,6 +40,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.io.File
 import android.graphics.Canvas
+import android.graphics.Bitmap
+import android.graphics.PointF
+import android.media.FaceDetector
 import android.graphics.Paint
 import android.graphics.RectF
 import android.text.TextPaint
@@ -135,7 +138,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #43 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #45 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -749,22 +752,48 @@ private class TimedHookOverlay(private val hook: String) : CanvasOverlay(true) {
     }
 }
 
+private fun detectFaceCenter(retriever: MediaMetadataRetriever, width: Int, height: Int, durationMs: Long): PointF? {
+    if (width < 2 || height < 2) return null
+    val timeUs = (durationMs.coerceAtLeast(1000L) / 2L) * 1000L
+    val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+    val rgb = try { frame.copy(Bitmap.Config.RGB_565, false) } finally { frame.recycle() }
+    return try {
+        val detector = FaceDetector(rgb.width, rgb.height, 5)
+        val faces = arrayOfNulls<FaceDetector.Face>(5)
+        val count = detector.findFaces(rgb, faces)
+        if (count <= 0) null else {
+            val midpoint = PointF()
+            faces.filterNotNull().take(count).maxByOrNull { it.confidence() }?.getMidPoint(midpoint)
+            val face = faces.filterNotNull().take(count).maxByOrNull { it.confidence() }
+            if (face == null) null else {
+                face.getMidPoint(midpoint)
+                PointF((midpoint.x / rgb.width * 2f - 1f).coerceIn(-1f, 1f),
+                    (midpoint.y / rgb.height * 2f - 1f).coerceIn(-1f, 1f))
+            }
+        }
+    } finally { rgb.recycle() }
+}
+
 @OptIn(UnstableApi::class)
 private suspend fun renderVerticalWithCaptions(context: android.content.Context, input: File, output: File, captions: List<CaptionRange>, hookText: String? = null, subtitleStyle: Int = 0) {
     val meta = MediaMetadataRetriever()
     meta.setDataSource(input.absolutePath)
     val width = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
     val height = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+    val durationMs = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    val faceCenter = try { detectFaceCenter(meta, width, height, durationMs) } catch (_: Exception) { null }
     meta.release()
     if (width <= 0 || height <= 0) error("Resolusi video tidak terbaca untuk crop 9:16")
     val aspect = width.toFloat() / height.toFloat()
     val target = 9f / 16f
     val crop = if (aspect > target) {
         val half = target / aspect
-        Crop(-half, half, -1f, 1f)
+        val center = (faceCenter?.x ?: 0f).coerceIn(-1f + half, 1f - half)
+        Crop(center - half, center + half, -1f, 1f)
     } else {
         val half = aspect / target
-        Crop(-1f, 1f, -half, half)
+        val center = (faceCenter?.y ?: 0f).coerceIn(-1f + half, 1f - half)
+        Crop(-1f, 1f, center - half, center + half)
     }
     val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop, Presentation.createForHeight(1920))
     val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()

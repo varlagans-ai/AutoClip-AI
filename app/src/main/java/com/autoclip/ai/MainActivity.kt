@@ -510,7 +510,27 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
             captions.add(CaptionRange(start.coerceAtLeast(0.0), end.coerceAtMost(clipDurationSeconds.toDouble()), text))
         }
     }
-    return captions.filter { it.endSeconds > it.startSeconds }.sortedBy { it.startSeconds }
+    // Rapikan hasil Gemini: buang duplikat dan potong rentang yang saling tumpang tindih.
+    val sorted = captions
+        .filter { it.endSeconds > it.startSeconds }
+        .sortedWith(compareBy<CaptionRange> { it.startSeconds }.thenBy { it.endSeconds })
+    val unique = sorted.fold(mutableListOf<CaptionRange>()) { acc, item ->
+        val normalizedText = item.text.replace(Regex("\\s+"), " ").trim()
+        val previous = acc.lastOrNull()
+        if (normalizedText.isNotBlank() &&
+            (previous == null || previous.text.trim().equals(normalizedText, ignoreCase = true).not() ||
+                item.startSeconds - previous.startSeconds > 0.25)
+        ) acc.add(item.copy(text = normalizedText))
+        acc
+    }
+    return unique.mapIndexedNotNull { index, item ->
+        val nextStart = unique.getOrNull(index + 1)?.startSeconds
+        val safeEnd = if (nextStart != null && item.endSeconds > nextStart)
+            minOf(item.endSeconds, nextStart)
+        else item.endSeconds
+        if (safeEnd - item.startSeconds < 0.12) null
+        else item.copy(endSeconds = safeEnd)
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -520,19 +540,44 @@ private class TimedCaptionOverlay(private val captions: List<CaptionRange>) : Ca
     private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         val sec = presentationTimeUs / 1_000_000.0
-        val caption = captions.firstOrNull { sec >= it.startSeconds && sec <= it.endSeconds } ?: return
-        val size = canvas.height * 0.047f
+        val caption = captions
+            .filter { sec >= it.startSeconds && sec < it.endSeconds }
+            .maxByOrNull { it.startSeconds } ?: return
+        var size = canvas.height * 0.038f
         fill.textSize = size; stroke.textSize = size
+        val maxWidth = canvas.width * 0.88f
         val words = caption.text.split(Regex("\\s+"))
-        val lines = mutableListOf<String>()
-        var line = ""
-        for (word in words) {
-            val candidate = if (line.isEmpty()) word else "$line $word"
-            if (fill.measureText(candidate) > canvas.width * 0.84f && line.isNotEmpty()) { lines.add(line); line = word } else line = candidate
+        fun makeLines(): MutableList<String> {
+            val result = mutableListOf<String>()
+            var line = ""
+            for (word in words) {
+                val candidate = if (line.isEmpty()) word else "$line $word"
+                if (fill.measureText(candidate) > maxWidth && line.isNotEmpty()) {
+                    result.add(line)
+                    line = word
+                } else line = candidate
+            }
+            if (line.isNotEmpty()) result.add(line)
+            return result
         }
-        if (line.isNotEmpty()) lines.add(line)
+        var lines = makeLines()
+        while (lines.size > 2 && size > canvas.height * 0.027f) {
+            size *= 0.9f
+            fill.textSize = size; stroke.textSize = size
+            lines = makeLines()
+        }
+        if (lines.size > 2) {
+            lines[1] = lines.drop(1).joinToString(" ").let { text ->
+                var shortened = text
+                while (shortened.isNotEmpty() && fill.measureText("$shortened…") > maxWidth) {
+                    shortened = shortened.dropLast(1)
+                }
+                "$shortened…"
+            }
+            while (lines.size > 2) lines.removeAt(2)
+        }
         val lineHeight = size * 1.18f
-        val centerY = canvas.height * 0.79f
+        val centerY = canvas.height * 0.80f
         val top = centerY - (lines.size * lineHeight) / 2f - size * 0.35f
         val bottom = centerY + (lines.size * lineHeight) / 2f + size * 0.35f
         canvas.drawRoundRect(RectF(canvas.width * 0.06f, top, canvas.width * 0.94f, bottom), 18f, 18f, panel)

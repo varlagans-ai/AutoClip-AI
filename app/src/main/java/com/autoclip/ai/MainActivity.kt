@@ -83,6 +83,16 @@ fun AutoClipApp() {
     var exportedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
     var keySaved by remember { mutableStateOf(apiKey.isNotBlank()) }
+    val settings = remember { context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE) }
+    var subtitlesEnabled by remember { mutableStateOf(settings.getBoolean("subtitles_enabled", true)) }
+    var hookEnabled by remember { mutableStateOf(settings.getBoolean("hook_enabled", true)) }
+    var hookTextEnabled by remember { mutableStateOf(settings.getBoolean("hook_text_enabled", true)) }
+    var subtitleStyle by remember { mutableIntStateOf(settings.getInt("subtitle_style", 0)) }
+    fun saveOption(key: String, value: Any) {
+        val editor = settings.edit()
+        when (value) { is Boolean -> editor.putBoolean(key, value); is Int -> editor.putInt(key, value) }
+        editor.apply()
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -124,7 +134,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #36 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #37 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -169,6 +179,31 @@ fun AutoClipApp() {
                     }
                 }
                 item {
+                    Surface(color = Color(0xFF1B1D2A), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("PENGATURAN AI & TEKS VIDEO", color = Color(0xFF9B8CFF), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text("AI Hook Finder", color = Color.White, fontWeight = FontWeight.SemiBold); Text("Cari kalimat pembuka yang kuat dari isi klip.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall) }
+                                Switch(checked = hookEnabled, onCheckedChange = { hookEnabled = it; saveOption("hook_enabled", it) })
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text("Tampilkan teks hook", color = Color.White, fontWeight = FontWeight.SemiBold); Text("Tempel hook di awal video selama 3 detik.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall) }
+                                Switch(checked = hookTextEnabled, onCheckedChange = { hookTextEnabled = it; saveOption("hook_text_enabled", it) })
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text("Subtitle otomatis", color = Color.White, fontWeight = FontWeight.SemiBold); Text("Subtitle Bahasa Indonesia dengan waktu berurutan.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall) }
+                                Switch(checked = subtitlesEnabled, onCheckedChange = { subtitlesEnabled = it; saveOption("subtitles_enabled", it) })
+                            }
+                            Text("GAYA SUBTITLE", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.labelSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = subtitleStyle == 0, onClick = { subtitleStyle = 0; saveOption("subtitle_style", 0) }, label = { Text("POP BOLD") })
+                                FilterChip(selected = subtitleStyle == 1, onClick = { subtitleStyle = 1; saveOption("subtitle_style", 1) }, label = { Text("CLEAN") })
+                            }
+                            Text("Pengaturan tersimpan otomatis.", color = Color(0xFF65D6B2), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                item {
                     Text("PENGATURAN OUTPUT", color = Color(0xFF9B8CFF),
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -194,6 +229,10 @@ fun AutoClipApp() {
                                 action = ClipProcessingService.ACTION_START
                                 putExtra(ClipProcessingService.EXTRA_VIDEO_URI, source.toString())
                                 putExtra(ClipProcessingService.EXTRA_API_KEY, apiKey.trim())
+                                putExtra(ClipProcessingService.EXTRA_SUBTITLES, subtitlesEnabled)
+                                putExtra(ClipProcessingService.EXTRA_HOOK, hookEnabled)
+                                putExtra(ClipProcessingService.EXTRA_HOOK_TEXT, hookTextEnabled)
+                                putExtra(ClipProcessingService.EXTRA_SUBTITLE_STYLE, subtitleStyle)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent)
@@ -254,7 +293,7 @@ fun AutoClipApp() {
 
 private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
 
-suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, onProgress: (String) -> Unit = {}): List<Uri> {
+suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, onProgress: (String) -> Unit = {}): List<Uri> {
     val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
     if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
     val saved = mutableListOf<Uri>()
@@ -273,10 +312,16 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
         val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
-            onProgress("Klip ${index + 1}/${clips.size}: membuat subtitle otomatis...")
-            val captions = transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
+            val captions = if (subtitlesEnabled || hookEnabled) {
+                onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
+                transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
+            } else emptyList()
+            val hook = if (hookEnabled && hookTextEnabled) {
+                onProgress("Klip ${index + 1}/${clips.size}: mencari hook pembuka...")
+                findHookWithGemini(apiKey, captions, clip.reason)
+            } else null
             onProgress("Klip ${index + 1}/${clips.size}: render vertikal 9:16...")
-            renderVerticalWithCaptions(context, temp, rendered, captions)
+            renderVerticalWithCaptions(context, temp, rendered, if (subtitlesEnabled) captions else emptyList(), hook, subtitleStyle)
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -539,10 +584,10 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
 }
 
 @OptIn(UnstableApi::class)
-private class TimedCaptionOverlay(private val captions: List<CaptionRange>) : CanvasOverlay(true) {
+private class TimedCaptionOverlay(private val captions: List<CaptionRange>, private val style: Int = 0) : CanvasOverlay(true) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD) }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f }
-    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
+    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (style == 0) 0xDD17132F.toInt() else 0x99000000.toInt() }
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         val sec = presentationTimeUs / 1_000_000.0
         val caption = captions
@@ -594,8 +639,59 @@ private class TimedCaptionOverlay(private val captions: List<CaptionRange>) : Ca
     }
 }
 
+
+private fun findHookWithGemini(apiKey: String, captions: List<CaptionRange>, reason: String): String? {
+    val transcript = captions.joinToString(" ") { it.text }.take(5000)
+    if (transcript.isBlank()) return null
+    val prompt = "Buat SATU kalimat hook TikTok/Reels Bahasa Indonesia. Maksimal 8 kata, bikin penasaran, spesifik, bukan clickbait palsu. Tanpa emoji, tanda kutip, nomor, atau penjelasan. Keluarkan kalimat saja.\nAlasan momen: " + reason + "\nTranskrip: " + transcript
+    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+    val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+    }
+    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    val code = conn.responseCode
+    val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+    conn.disconnect()
+    if (code !in 200..299) return null
+    val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return null
+    return (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
+        .replace(Regex("[\\r\\n\\"“”]"), " ").replace(Regex("\\s+"), " ").trim().take(90).takeIf { it.isNotBlank() }
+}
+
 @OptIn(UnstableApi::class)
-private suspend fun renderVerticalWithCaptions(context: android.content.Context, input: File, output: File, captions: List<CaptionRange>) {
+private class TimedHookOverlay(private val hook: String) : CanvasOverlay(true) {
+    private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEE6C4DFF.toInt() }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+    }
+    override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        if (presentationTimeUs > 3_000_000L) return
+        val size = canvas.height * 0.052f
+        text.textSize = size
+        val maxWidth = canvas.width * 0.84f
+        val lines = mutableListOf<String>()
+        var line = ""
+        for (word in hook.split(Regex("\\s+"))) {
+            val candidate = if (line.isEmpty()) word else line + " " + word
+            if (text.measureText(candidate) > maxWidth && line.isNotEmpty()) { lines.add(line); line = word }
+            else line = candidate
+        }
+        if (line.isNotBlank()) lines.add(line)
+        val shown = lines.take(2)
+        val lineHeight = size * 1.18f
+        val centerY = canvas.height * 0.20f
+        val pad = size * 0.55f
+        val top = centerY - shown.size * lineHeight / 2f - pad
+        val bottom = centerY + shown.size * lineHeight / 2f + pad
+        canvas.drawRoundRect(RectF(canvas.width * 0.07f, top, canvas.width * 0.93f, bottom), 24f, 24f, background)
+        shown.forEachIndexed { i, value -> canvas.drawText(value, canvas.width / 2f, centerY + (i - (shown.size - 1) / 2f) * lineHeight, text) }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private suspend fun renderVerticalWithCaptions(context: android.content.Context, input: File, output: File, captions: List<CaptionRange>, hookText: String? = null, subtitleStyle: Int = 0) {
     val meta = MediaMetadataRetriever()
     meta.setDataSource(input.absolutePath)
     val width = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -612,7 +708,10 @@ private suspend fun renderVerticalWithCaptions(context: android.content.Context,
         Crop(-1f, 1f, -half, half)
     }
     val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop, Presentation.createForHeight(1920))
-    if (captions.isNotEmpty()) videoEffects.add(OverlayEffect(listOf(TimedCaptionOverlay(captions))))
+    val overlays = mutableListOf<CanvasOverlay>()
+    if (captions.isNotEmpty()) overlays.add(TimedCaptionOverlay(captions, subtitleStyle))
+    if (!hookText.isNullOrBlank()) overlays.add(TimedHookOverlay(hookText))
+    if (overlays.isNotEmpty()) videoEffects.add(OverlayEffect(overlays))
     val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
         .setEffects(Effects(emptyList(), videoEffects))
         .build()

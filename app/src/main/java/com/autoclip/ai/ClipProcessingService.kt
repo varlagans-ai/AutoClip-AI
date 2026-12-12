@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +134,7 @@ class ClipProcessingService : Service() {
     }
 
     override fun onDestroy() {
+        if (!processingState.value) progressMessage.value = "Proses terakhir selesai."
         serviceScope.cancel()
         super.onDestroy()
     }

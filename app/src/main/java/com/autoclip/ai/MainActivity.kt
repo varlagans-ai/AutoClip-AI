@@ -27,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.VideoView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import java.net.HttpURLConnection
@@ -84,6 +86,12 @@ fun AutoClipApp() {
     val liveProgress by ClipProcessingService.progressPercent
     val liveMessage by ClipProcessingService.progressMessage
     var exportedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var editorUri by remember { mutableStateOf<Uri?>(null) }
+    var editorDuration by remember { mutableLongStateOf(0L) }
+    var editorStart by remember { mutableFloatStateOf(0f) }
+    var editorEnd by remember { mutableFloatStateOf(0f) }
+    var editorDeleteConfirm by remember { mutableStateOf(false) }
+    var editorBusy by remember { mutableStateOf(false) }
     var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
     var keySaved by remember { mutableStateOf(apiKey.isNotBlank()) }
     val settings = remember { context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE) }
@@ -96,6 +104,19 @@ fun AutoClipApp() {
         val editor = settings.edit()
         when (value) { is Boolean -> editor.putBoolean(key, value); is Int -> editor.putInt(key, value) }
         editor.apply()
+    }
+
+    val editorPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            editorUri = uri
+            val meta = MediaMetadataRetriever()
+            editorDuration = try { meta.setDataSource(context, uri); meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L }
+                catch (_: Exception) { 0L } finally { try { meta.release() } catch (_: Exception) {} }
+            editorStart = 0f
+            editorEnd = editorDuration.toFloat()
+            status = if (editorDuration > 0) "Klip siap diedit." else "Durasi klip tidak terbaca."
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -138,7 +159,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #45 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #46 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -275,6 +296,70 @@ fun AutoClipApp() {
                             Text(liveMessage, color = Color.White, style = MaterialTheme.typography.bodyMedium)
                             Text("Monitor diperbarui otomatis saat tahap proses berubah.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                }
+                item {
+                    Surface(color = Color(0xFF1B1D2A), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("EDITOR KLIP", color = Color(0xFF9B8CFF), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Preview klip, potong bagian awal/akhir, atau hapus file dari galeri.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = { editorPicker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth()) { Text(if (editorUri == null) "PILIH KLIP UNTUK DIEDIT" else "GANTI KLIP") }
+                            if (editorUri != null && editorDuration > 1000L) {
+                                AndroidView(factory = { ctx -> VideoView(ctx).apply { setVideoURI(editorUri); setOnPreparedListener { it.isLooping = true; start() } } },
+                                    update = { view -> if (view.tag != editorUri.toString()) { view.tag = editorUri.toString(); view.setVideoURI(editorUri); view.setOnPreparedListener { it.isLooping = true; start() } } },
+                                    modifier = Modifier.fillMaxWidth().height(210.dp))
+                                Text("Mulai: ${formatDuration(editorStart.toLong())}", color = Color.White)
+                                Slider(value = editorStart, onValueChange = { editorStart = it.coerceAtMost(editorEnd - 1000f) }, valueRange = 0f..(editorDuration - 1000L).toFloat())
+                                Text("Akhir: ${formatDuration(editorEnd.toLong())}", color = Color.White)
+                                Slider(value = editorEnd, onValueChange = { editorEnd = it.coerceAtLeast(editorStart + 1000f) }, valueRange = 1000f..editorDuration.toFloat())
+                                Text("Durasi hasil: ${formatDuration((editorEnd - editorStart).toLong())}", color = Color(0xFF65D6B2), fontWeight = FontWeight.Bold)
+                                Button(onClick = {
+                                    val source = editorUri ?: return@Button
+                                    editorBusy = true
+                                    status = "Menyimpan hasil potongan..."
+                                    scope.launch {
+                                        try {
+                                            val resultUri = withContext(Dispatchers.IO) {
+                                                val meta = MediaMetadataRetriever()
+                                                meta.setDataSource(context, source)
+                                                val rotation = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                                                meta.release()
+                                                val temp = File(context.cacheDir, "editor_${System.currentTimeMillis()}.mp4")
+                                                trimMp4(context, source, temp, (editorStart * 1000f).toLong(), (editorEnd * 1000f).toLong(), rotation)
+                                                try {
+                                                    val values = ContentValues().apply {
+                                                        put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_Edit_${System.currentTimeMillis()}.mp4")
+                                                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                                                        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AutoClip AI")
+                                                    }
+                                                    val dest = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("Tidak bisa membuat file hasil.")
+                                                    try { context.contentResolver.openOutputStream(dest)?.use { stream -> temp.inputStream().use { it.copyTo(stream) } } ?: error("Gagal menyimpan hasil."); dest }
+                                                    catch (e: Exception) { context.contentResolver.delete(dest, null, null); throw e }
+                                                } finally { temp.delete() }
+                                            }
+                                            editorUri = resultUri
+                                            val meta = MediaMetadataRetriever()
+                                            editorDuration = try { meta.setDataSource(context, resultUri); meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { meta.release() }
+                                            editorStart = 0f; editorEnd = editorDuration.toFloat()
+                                            status = "Hasil edit tersimpan di Movies/AutoClip AI."
+                                        } catch (e: Exception) { status = "Edit gagal: ${e.message}" }
+                                        finally { editorBusy = false }
+                                    }
+                                }, enabled = !editorBusy && editorEnd - editorStart >= 1000f, modifier = Modifier.fillMaxWidth()) { Text(if (editorBusy) "MENYIMPAN..." else "SIMPAN HASIL POTONG") }
+                                OutlinedButton(onClick = { editorDeleteConfirm = true }, enabled = !editorBusy, modifier = Modifier.fillMaxWidth()) { Text("HAPUS KLIP INI") }
+                            }
+                        }
+                    }
+                }
+                if (editorDeleteConfirm) {
+                    item {
+                        AlertDialog(onDismissRequest = { editorDeleteConfirm = false }, title = { Text("Hapus klip?") },
+                            text = { Text("File yang dipilih akan dihapus dari galeri. Tindakan ini tidak bisa dibatalkan.") },
+                            confirmButton = { TextButton(onClick = {
+                                editorUri?.let { uri -> try { context.contentResolver.delete(uri, null, null); editorUri = null; editorDuration = 0L; status = "Klip dihapus dari galeri." } catch (e: Exception) { status = "Gagal menghapus: ${e.message}" } }
+                                editorDeleteConfirm = false
+                            }) { Text("HAPUS") } },
+                            dismissButton = { TextButton(onClick = { editorDeleteConfirm = false }) { Text("BATAL") } })
                     }
                 }
                 item {

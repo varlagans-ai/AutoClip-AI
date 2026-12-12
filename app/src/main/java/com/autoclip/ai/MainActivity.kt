@@ -25,6 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
+import org.json.JSONArray
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,6 +55,7 @@ fun AutoClipApp() {
     var status by remember { mutableStateOf("Pilih video untuk mulai") }
     var isAnalyzing by remember { mutableStateOf(false) }
     var exportedUri by remember { mutableStateOf<Uri?>(null) }
+    var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -91,7 +97,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("Cari bagian video yang paling aktif, lalu buat klip MP4 otomatis.",
+                    Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
                 }
                 item {
@@ -109,11 +115,26 @@ fun AutoClipApp() {
                     }
                 }
                 item {
+                    Surface(color = Color(0xFF1B1D2A), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("MESIN AI GRATIS", color = Color(0xFF9B8CFF), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Gemini 2.5 Flash menganalisis isi video dan memilih momen menarik.", color = Color.White)
+                            OutlinedTextField(value = apiKey, onValueChange = {
+                                apiKey = it
+                                context.getSharedPreferences("autoclip_settings", MODE_PRIVATE).edit().putString("gemini_api_key", it).apply()
+                            }, modifier = Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
+                                placeholder = { Text("Tempel API key dari Google AI Studio") }, singleLine = true,
+                                visualTransformation = PasswordVisualTransformation())
+                            Text("Kunci disimpan di penyimpanan privat aplikasi. Video diunggah ke Google untuk dianalisis.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                item {
                     Text("PENGATURAN OUTPUT", color = Color(0xFF9B8CFF),
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         InfoTile("Format", "MP4")
-                        InfoTile("Deteksi", "Visual")
+                        InfoTile("Deteksi", "Gemini AI")
                         InfoTile("Durasi klip", "Maks. 30 dtk")
                     }
                 }
@@ -121,11 +142,12 @@ fun AutoClipApp() {
                     Button(
                         onClick = {
                             val source = videoUri ?: return@Button
+                            if (apiKey.isBlank()) { status = "Masukkan Gemini API key terlebih dahulu."; return@Button }
                             isAnalyzing = true
                             status = "Menganalisis perubahan visual video..."
                             scope.launch {
                                 try {
-                                    val result = withContext(Dispatchers.IO) { analyzeAndExport(context, source) }
+                                    val result = withContext(Dispatchers.IO) { analyzeAndExport(context, source, apiKey.trim()) }
                                     exportedUri = result
                                     status = "Klip berhasil disimpan ke folder Movies/AutoClip AI."
                                 } catch (e: Exception) {
@@ -155,7 +177,7 @@ fun AutoClipApp() {
                                 Text("File MP4 sudah masuk galeri.", color = Color(0xFF65D6B2))
                             }
                             Spacer(Modifier.height(8.dp))
-                            Text("Beta 0.2: pemilihan segmen memakai perubahan visual antar-frame (heuristik), bukan pemahaman semantik AI. Klip diekspor tanpa mengubah kualitas sumber; format vertikal dan subtitle otomatis menyusul.",
+                            Text("Beta 0.3: Gemini menganalisis isi video dan memilih satu segmen terbaik hingga 30 detik. Crop 9:16 dan subtitle otomatis masih tahap berikutnya.",
                                 color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -165,56 +187,107 @@ fun AutoClipApp() {
     }
 }
 
-private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri): Uri {
+private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String): Uri {
+    val range = analyzeVideoWithGemini(context, uri, apiKey)
     val retriever = MediaMetadataRetriever()
     retriever.setDataSource(context, uri)
-    val durationUs = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000L
-    if (durationUs <= 0L) { retriever.release(); error("durasi video tidak terbaca") }
-
-    val stepUs = 2_000_000L
-    val scores = mutableListOf<Pair<Long, Double>>()
-    var previous: android.graphics.Bitmap? = null
-    var time = 0L
-    while (time < durationUs) {
-        val frame = retriever.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        if (frame != null) {
-            val old = previous
-            if (old != null) scores.add(time to frameDifference(old, frame))
-            previous?.recycle()
-            previous = frame
-        }
-        time += stepUs
-    }
-    previous?.recycle()
+    val totalUs = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000L
     val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
     retriever.release()
-
-    val clipUs = minOf(30_000_000L, durationUs)
-    var bestStart = 0L
-    var bestScore = Double.NEGATIVE_INFINITY
-    var candidate = 0L
-    while (candidate + clipUs <= durationUs || (durationUs <= clipUs && candidate == 0L)) {
-        val score = scores.filter { it.first >= candidate && it.first <= candidate + clipUs }
-            .sumOf { it.second }
-        if (score > bestScore) { bestScore = score; bestStart = candidate }
-        candidate += stepUs
-        if (durationUs <= clipUs) break
-    }
-    val endUs = minOf(durationUs, bestStart + clipUs)
-    val temp = File(context.cacheDir, "autoclip_${System.currentTimeMillis()}.mp4")
-    trimMp4(context, uri, temp, bestStart, endUs, rotation)
-
+    if (totalUs <= 0L) error("durasi video tidak terbaca")
+    val startUs = (range.first * 1_000_000L).coerceIn(0L, totalUs - 1L)
+    val endUs = minOf(totalUs, startUs + range.second * 1_000_000L)
+    if (endUs <= startUs) error("rentang klip AI tidak valid")
+    val temp = File(context.cacheDir, "autoclip_" + System.currentTimeMillis() + ".mp4")
+    trimMp4(context, uri, temp, startUs, endUs, rotation)
     val values = ContentValues().apply {
-        put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${System.currentTimeMillis()}.mp4")
+        put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_AI_" + System.currentTimeMillis() + ".mp4")
         put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
         if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AutoClip AI")
     }
-    val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-        ?: error("tidak bisa membuat file di galeri")
-    context.contentResolver.openOutputStream(outputUri)?.use { out -> temp.inputStream().use { it.copyTo(out) } }
-        ?: error("tidak bisa menyimpan file hasil")
+    val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("tidak bisa membuat file di galeri")
+    context.contentResolver.openOutputStream(outputUri)?.use { out -> temp.inputStream().use { it.copyTo(out) } } ?: error("tidak bisa menyimpan file hasil")
     temp.delete()
     return outputUri
+}
+
+private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, apiKey: String): Pair<Long, Long> {
+    val local = File(context.cacheDir, "gemini_upload_" + System.currentTimeMillis() + ".mp4")
+    try {
+        context.contentResolver.openInputStream(uri)?.use { input -> local.outputStream().use { output -> input.copyTo(output) } } ?: error("video tidak bisa dibaca")
+        if (local.length() == 0L) error("file video kosong")
+        val init = (URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 30000; readTimeout = 30000; doOutput = true
+            setRequestProperty("X-Goog-Upload-Protocol", "resumable")
+            setRequestProperty("X-Goog-Upload-Command", "start")
+            setRequestProperty("X-Goog-Upload-Header-Content-Length", local.length().toString())
+            setRequestProperty("X-Goog-Upload-Header-Content-Type", "video/mp4")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        init.outputStream.use { it.write(JSONObject().put("file", JSONObject().put("display_name", local.name)).toString().toByteArray(Charsets.UTF_8)) }
+        val initCode = init.responseCode
+        if (initCode !in 200..299) {
+            val msg = init.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $initCode"
+            init.disconnect(); error("Gemini upload gagal: $msg")
+        }
+        val uploadUrl = init.getHeaderField("X-Goog-Upload-URL") ?: init.getHeaderField("x-goog-upload-url") ?: error("URL upload tidak ditemukan")
+        init.disconnect()
+        val upload = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 30000; readTimeout = 120000; doOutput = true
+            setFixedLengthStreamingMode(local.length())
+            setRequestProperty("X-Goog-Upload-Offset", "0")
+            setRequestProperty("X-Goog-Upload-Command", "upload, finalize")
+            setRequestProperty("Content-Type", "video/mp4")
+        }
+        local.inputStream().use { input -> upload.outputStream.use { output -> input.copyTo(output) } }
+        val upCode = upload.responseCode
+        val upBody = (if (upCode in 200..299) upload.inputStream else upload.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        upload.disconnect()
+        if (upCode !in 200..299) error("Upload video gagal: $upBody")
+        val file = JSONObject(upBody).optJSONObject("file") ?: JSONObject(upBody)
+        val name = file.optString("name")
+        val fileUri = file.optString("uri")
+        val mime = file.optString("mimeType", "video/mp4")
+        if (name.isBlank() || fileUri.isBlank()) error("Respons upload Gemini tidak lengkap")
+        var ready = false
+        for (i in 0 until 48) {
+            val check = (URL("https://generativelanguage.googleapis.com/v1beta/$name?key=$apiKey").openConnection() as HttpURLConnection)
+            check.connectTimeout = 20000; check.readTimeout = 20000
+            val status = check.responseCode
+            val body = (if (status in 200..299) check.inputStream else check.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            check.disconnect()
+            if (status !in 200..299) error("Cek video gagal: $body")
+            val state = JSONObject(body).optString("state")
+            if (state == "ACTIVE") { ready = true; break }
+            if (state == "FAILED") error("Google gagal memproses video")
+            Thread.sleep(5000)
+        }
+        if (!ready) error("Analisis video terlalu lama. Coba video yang lebih pendek.")
+        val prompt = """Analisis video ini untuk TikTok/Reels/Shorts Indonesia. Pilih SATU rentang kontinu paling menarik: hook kuat, tips berguna, reaksi, cerita lucu, atau informasi bernilai. Hindari jeda, bagian kosong, intro/outro panjang. Pilih 15-30 detik dan jangan melewati durasi video. Jika video lebih pendek, pilih rentang relevan yang tersedia. Kembalikan HANYA JSON valid: {"start_seconds": 12, "duration_seconds": 25, "reason": "alasan singkat"}"""
+        val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(JSONObject().put("file_data", JSONObject().put("mime_type", mime).put("file_uri", fileUri))))))
+        val ai = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 30000; readTimeout = 120000; doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        ai.outputStream.use { it.write(req.toString().toByteArray(Charsets.UTF_8)) }
+        val aiCode = ai.responseCode
+        val aiBody = (if (aiCode in 200..299) ai.inputStream else ai.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        ai.disconnect()
+        if (aiCode !in 200..299) error("Gemini API error: $aiBody")
+        val candidates = JSONObject(aiBody).optJSONArray("candidates") ?: error("Gemini tidak memberi hasil")
+        val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: error("Hasil AI kosong")
+        val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
+        val json = Regex("\\{[\\s\\S]*?\\}").find(answer)?.value ?: error("Format jawaban AI tidak dikenali: $answer")
+        val result = JSONObject(json)
+        val startSec = result.optDouble("start_seconds", Double.NaN)
+        val durationSec = result.optDouble("duration_seconds", Double.NaN)
+        if (!startSec.isFinite() || !durationSec.isFinite() || startSec < 0 || durationSec <= 0) error("Rentang klip AI tidak valid")
+        return Pair(startSec.toLong(), durationSec.toLong().coerceIn(1L, 30L))
+    } finally {
+        local.delete()
+    }
 }
 
 private fun frameDifference(a: android.graphics.Bitmap, b: android.graphics.Bitmap): Double {

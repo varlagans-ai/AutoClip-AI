@@ -124,6 +124,8 @@ fun AutoClipApp() {
                     }
                 }
                 item {
+                    Text("BUILD #36 • VERSI TES", color = Color(0xFF65D6B2),
+                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -523,14 +525,17 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
         ) acc.add(item.copy(text = normalizedText))
         acc
     }
-    return unique.mapIndexedNotNull { index, item ->
-        val nextStart = unique.getOrNull(index + 1)?.startSeconds
-        val safeEnd = if (nextStart != null && item.endSeconds > nextStart)
-            minOf(item.endSeconds, nextStart)
-        else item.endSeconds
-        if (safeEnd - item.startSeconds < 0.12) null
-        else item.copy(endSeconds = safeEnd)
+    // Jadwalkan subtitle satu per satu: tidak boleh ada dua rentang aktif bersamaan.
+    val nonOverlapping = mutableListOf<CaptionRange>()
+    var occupiedUntil = 0.0
+    for (item in unique) {
+        val start = maxOf(item.startSeconds, occupiedUntil + 0.06)
+        val end = item.endSeconds
+        if (end - start < 0.25) continue
+        nonOverlapping.add(item.copy(startSeconds = start, endSeconds = end))
+        occupiedUntil = end
     }
+    return nonOverlapping
 }
 
 @OptIn(UnstableApi::class)

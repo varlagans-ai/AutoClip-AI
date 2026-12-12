@@ -253,6 +253,7 @@ private fun trimMp4(context: android.content.Context, uri: Uri, output: File, st
         if (rotation in listOf(90, 180, 270)) muxer.setOrientationHint(rotation)
         muxer.start()
         extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        val firstSampleTimeUs = extractor.sampleTime.coerceAtLeast(0L)
         val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
         val info = android.media.MediaCodec.BufferInfo()
         while (true) {
@@ -265,7 +266,7 @@ private fun trimMp4(context: android.content.Context, uri: Uri, output: File, st
                 buffer.clear()
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
-                info.set(0, size, sampleTime - startUs, extractor.sampleFlags)
+                info.set(0, size, sampleTime - firstSampleTimeUs, extractor.sampleFlags)
                 muxer.writeSampleData(dstTrack, buffer, info)
             }
             if (!extractor.advance()) break

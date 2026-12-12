@@ -341,7 +341,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         Thread.sleep(5000)
     }
     if (!ready) error("Analisis video terlalu lama. Coba ulangi dengan jaringan stabil.")
-    val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 2 sampai 4 momen TERBAIK yang berbeda, masing-masing 15-45 detik, dengan hook kuat, tips, reaksi, cerita lucu, atau informasi bernilai. Pilih rentang kontinu, hindari jeda, intro/outro, bagian kosong, dan jangan pilih momen yang saling tumpang tindih. Waktu harus relatif terhadap awal potongan video ini (0 sampai $durationSeconds). Jangan mengarang kejadian. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"reason":"hook kuat"}]}"""
+    val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 2 sampai 4 momen TERBAIK yang berbeda, masing-masing 15-45 detik, dengan hook kuat, tips, reaksi, cerita lucu, atau informasi bernilai. Pilih rentang kontinu, hindari jeda, intro/outro, bagian kosong, dan jangan pilih momen yang saling tumpang tindih. Waktu harus relatif terhadap awal potongan video ini (0 sampai $durationSeconds). Jangan mengarang kejadian. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"score":92,"reason":"hook kuat"}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))
         .put(JSONObject().put("file_data", JSONObject().put("mime_type", mime).put("file_uri", fileUri))))))

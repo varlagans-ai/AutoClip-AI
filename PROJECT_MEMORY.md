@@ -1,0 +1,85 @@
+# AutoClip AI — Project Memory
+
+Dokumen ini adalah catatan proyek yang wajib diperbarui saat ada keputusan teknis, bug, akar masalah, perubahan status, atau hasil pengujian.
+
+## Identitas dan arah
+- Nama aplikasi: AutoClip AI.
+- Nama file APK: AutoClip-AI-vX.Y.Z.apk.
+- Android applicationId: com.autoclip.ai. Jangan ubah tanpa rencana migrasi.
+- Versi baseline yang sedang disiapkan: 0.1.1, versionCode 2.
+- Distribusi awal: APK mandiri; Play Store setelah stabil.
+- Prioritas: kualitas, keamanan, biaya terukur, UX sederhana, build terverifikasi.
+- Monetisasi yang dipertimbangkan: Free + Pro + kredit AI. Jangan implementasikan billing sebelum stabilitas dan biaya dihitung.
+
+## Fitur yang pernah ditambahkan ke kode
+Fitur berikut pernah masuk kode dan dibuild; ini bukan bukti seluruhnya sudah lolos uji HP:
+- Pemilih video dari galeri.
+- Analisis video Gemini dengan pemrosesan per potongan.
+- Kandidat momen menarik; target sampai 10 klip bukan jaminan dan belum terbukti untuk semua video.
+- Subtitle otomatis dan overlay; perbaikan duplikasi/tabrakan.
+- Pengaturan subtitle, AI Hook Finder, teks hook, gaya subtitle.
+- Metadata sosial judul/caption/hashtag ke file teks.
+- Auto framing berdasarkan deteksi wajah pada satu frame sekitar titik tengah; bukan pelacakan wajah kontinu.
+- Foreground service, notifikasi, dan progres.
+- Editor sederhana: preview, trim, simpan, hapus.
+- Pilihan ekspor 720p/1080p pernah ditambahkan.
+- Ikon aplikasi dan logo header.
+- Manifest menggunakan android:allowBackup=false.
+
+## Akar masalah historis dan pencegahan
+- Model Gemini gemini-2.5-flash menghasilkan 404 untuk akun baru; pernah diganti ke gemini-3.5-flash-lite. Verifikasi model tersedia sebelum perubahan berikutnya.
+- MP4 hitam/kecil: track extractor belum dipilih dan output kosong tidak divalidasi. Solusi: pilih track, buffer memadai, hitung sample, validasi ukuran.
+- Perubahan MainActivity dan service dalam commit terpisah pernah membuat intent extra/konstanta tidak sinkron. Perubahan lintas-file wajib dibatch.
+- Paint.Style pernah dibandingkan dengan Int dan Media3 OverlayEffect salah tipe. Validasi tipe dan API.
+- start() pada VideoView pernah resolve ke extension Compose yang salah. Gunakan receiver eksplisit.
+- Commit kecil terpisah memicu banyak build dan antrean. Batch perubahan terkait.
+- Workflow memakai concurrency cancel-in-progress untuk membatalkan build lama pada branch yang sama.
+- APK debug runner tanpa signing key permanen dapat ditandatangani debug key berbeda. Update di atas instalasi lama dapat gagal signature mismatch. Jangan klaim update-in-place sebelum signing permanen diverifikasi.
+- Build sukses bukan bukti fitur berjalan di HP. Pisahkan status compile, artifact, install, dan device test.
+
+## Keamanan dan distribusi
+- allowBackup=false mengurangi pencadangan data, tetapi TIDAK mengenkripsi API key.
+- API key pernah disimpan di SharedPreferences; secure storage Android Keystore masih perlu ditinjau dan diuji.
+- Jangan commit API key, password, keystore, atau token.
+- Signing key permanen harus disimpan di GitHub Secrets dan dipakai konsisten. Rencanakan migrasi karena APK debug sebelumnya memakai kunci sementara.
+- GitHub Actions artifact bersifat sementara dan punya tanggal kedaluwarsa; gunakan GitHub Releases untuk distribusi versi.
+- Siapkan privacy policy, dukungan/kontak, release notes, dan pemeriksaan kebijakan sebelum Play Store.
+
+## Checklist uji perangkat
+- Instal APK dan catat versi serta signature.
+- Uji video panjang sekitar 1 jam; catat durasi proses, data, memori, dan jumlah klip aktual.
+- Pastikan MP4 dapat diputar, tidak hitam/kosong, dan tersimpan di folder benar.
+- Periksa rasio 9:16, 720p/1080p, audio, subtitle, timing, dan teks hook.
+- Uji toggle subtitle, hook, teks hook, metadata sosial.
+- Uji background, notifikasi, progres, kegagalan API, retry, pembatalan, storage rendah.
+- Uji editor: preview, batas trim, simpan, hapus.
+- Jangan nyatakan fitur lolos sebelum hasil uji dicatat.
+
+## Aturan kerja
+1. Baca file dan kondisi branch sebelum edit.
+2. Tentukan akar masalah dan dampak lintas-file.
+3. Batch perubahan terkait dalam satu commit.
+4. Periksa import, fungsi, tipe, intent extras, manifest, dependency, konfigurasi.
+5. Baca log langkah build yang gagal.
+6. Verifikasi artifact, nama file, ukuran, versi, digest.
+7. Jangan sebut device-tested tanpa uji nyata.
+8. Catat akar masalah, solusi, commit, build, status uji.
+9. Jangan mengubah applicationId atau signing identity sembarangan.
+10. Utamakan stabilitas daripada buru-buru menambah fitur.
+
+## Roadmap
+1. Verifikasi nama APK, versionName/versionCode, artifact, signing.
+2. Siapkan signing permanen dengan GitHub Secrets.
+3. Audit penyimpanan API key.
+4. Audit penggunaan Gemini, cache hasil, hindari upload/panggilan berulang, bersihkan file sementara.
+5. Audit cancellation, error handling, progress, storage.
+6. Uji seluruh fitur di perangkat.
+7. Siapkan privacy policy, dokumentasi, GitHub Release, dukungan.
+8. Rencanakan monetisasi dan Play Store setelah kualitas dan biaya terukur.
+
+## Build record terbaru
+- Build #54, run ID 48999828910: conclusion success.
+- Artifact AutoClipAI-APK, ID 16627616317, ukuran 18,780,554 bytes.
+- SHA-256 0246273602da7cb62f3ca7cc1382dd70cf5db02bfb736e2dfb50dedb1fd6b2eb.
+- Build #54 hanya mengubah android:allowBackup=false; belum diuji di perangkat.
+- Run: https://github.com/varlagans-ai/AutoClip-AI/actions/runs/48999828910

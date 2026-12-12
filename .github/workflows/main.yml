@@ -1,53 +1,44 @@
 name: Build AutoClip AI APK
-
 on:
   workflow_dispatch:
   push:
     branches:
       - main
-
 concurrency:
   group: autoclip-build-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Install Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
-
           if [ -z "$SDKMANAGER" ]; then
             echo "ERROR: sdkmanager tidak ditemukan"
             exit 1
           fi
-
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
       - name: Build APK
-        run: gradle assembleDebug --no-daemon
-
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AutoClip-AI-v0.1.1.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AutoClipAI-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: AutoClip-AI-v0.1.1
+          path: app/build/outputs/apk/debug/AutoClip-AI-v0.1.1.apk

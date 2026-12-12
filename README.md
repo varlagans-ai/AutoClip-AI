@@ -1,20 +1,21 @@
-# AutoClip AI Android — v0.1
+# AutoClip AI Android
 
-Proyek awal aplikasi Android AutoClip AI dengan antarmuka Jetpack Compose.
-
-## Status v0.1
-- Memilih video dari galeri Android.
-- Membaca durasi video.
-- UI awal untuk format 9:16, Bahasa Indonesia, dan output MP4.
-
-## Belum tersedia
-- Deteksi hook/momen menarik.
-- Transkripsi Whisper lokal dan subtitle.
-- Pemotongan otomatis dan ekspor MP4.
-
-Fitur-fitur tersebut belum diklaim selesai. Tahap berikutnya adalah menambahkan pipeline analisis lokal dan pemrosesan klip.
+Nama aplikasi: AutoClip AI  
+Nama file APK: AutoClip-AI-vX.Y.Z.apk  
+Nama paket Android: com.autoclip.ai  
+Versi baseline: 0.1.1 (versionCode 2)  
+Minimum Android: 8.0 / API 26  
+Target SDK: 35  
+Distribusi awal: APK mandiri; Google Play menyusul setelah stabil.
 
 ## Build
-Buka folder proyek ini dengan Android Studio, gunakan JDK 17, lalu jalankan tugas `assembleDebug`.
-Minimum Android: 8.0 (API 26).
-Target SDK: 35.
+Gunakan JDK 17 dan Gradle 8.9. Jalankan gradle assembleDebug --no-daemon.
+
+GitHub Actions akan menghasilkan artefak AutoClip-AI-v0.1.1 dengan file AutoClip-AI-v0.1.1.apk.
+
+## Catatan
+- Build sukses membuktikan kompilasi dan pengemasan, bukan pengujian fitur di HP.
+- Jangan mengganti applicationId com.autoclip.ai sembarangan karena Android akan mengenali paket berbeda.
+- Semua rilis update harus memakai signing key yang sama. Signing key permanen belum dikonfigurasi pada workflow ini.
+- Jangan pernah memasukkan API key, password, atau keystore ke repository.
+- Klaim fitur harus sesuai hasil pengujian nyata.

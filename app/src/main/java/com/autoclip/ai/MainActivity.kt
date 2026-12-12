@@ -134,7 +134,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #40 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #41 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -585,7 +585,7 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
 
 @OptIn(UnstableApi::class)
 private class TimedCaptionOverlay(private val captions: List<CaptionRange>, private val style: Int = 0) : CanvasOverlay(true) {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(if (style == 0) "sans-serif-black" else "sans-serif-medium", Typeface.BOLD) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(if (this@TimedCaptionOverlay.style == 0) "sans-serif-black" else "sans-serif-medium", Typeface.BOLD) }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f }
     private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (this@TimedCaptionOverlay.style == 0) 0xDD17132F.toInt() else 0x99000000.toInt() }
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {

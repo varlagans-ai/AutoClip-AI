@@ -77,7 +77,7 @@ fun AutoClipApp() {
     var videoName by remember { mutableStateOf("Belum ada video dipilih") }
     var durationMs by remember { mutableLongStateOf(0L) }
     var status by remember { mutableStateOf("Pilih video untuk mulai") }
-    var isAnalyzing by remember { mutableStateOf(false) }
+    val serviceRunning by ClipProcessingService.processingState
     var exportedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
     var keySaved by remember { mutableStateOf(apiKey.isNotBlank()) }
@@ -178,7 +178,7 @@ fun AutoClipApp() {
                         onClick = {
                             val source = videoUri ?: return@Button
                             if (apiKey.isBlank()) { status = "Masukkan Gemini API key terlebih dahulu."; return@Button }
-                            isAnalyzing = true
+                            ClipProcessingService.processingState.value = true
                             status = "Proses berjalan di latar belakang. Pantau notifikasi AutoClip AI."
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -195,13 +195,13 @@ fun AutoClipApp() {
                             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent)
                             else context.startService(serviceIntent)
                         },
-                        enabled = videoUri != null && !isAnalyzing,
+                        enabled = videoUri != null && !serviceRunning,
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isAnalyzing) "MENGANALISIS..." else "DETEKSI & EKSPOR KLIP")
+                        Text(if (serviceRunning) "SEDANG MEMPROSES..." else "DETEKSI & EKSPOR KLIP")
                     }
                 }
                 item {

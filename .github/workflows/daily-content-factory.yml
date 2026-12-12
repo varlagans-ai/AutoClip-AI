@@ -1,0 +1,61 @@
+name: Daily AI Content Factory
+
+on:
+  schedule:
+    - cron: "0 1 * * *" # 08:00 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-content-factory
+  cancel-in-progress: false
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip pillow
+
+      - name: Generate today's video
+        run: python content_factory/video_factory.py
+
+      - name: Send video to Telegram (if configured)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram belum dikonfigurasi; video akan tersedia sebagai artifact."
+            exit 0
+          fi
+          CAPTION="$(cat output/caption.txt)"
+          curl --fail --silent --show-error \
+            -F chat_id="$TELEGRAM_CHAT_ID" \
+            -F video="@output/daily-video.mp4" \
+            -F caption="$CAPTION" \
+            -F supports_streaming=true \
+            "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendVideo"
+
+      - name: Save video artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-content-${{ github.run_number }}
+          path: output/
+          retention-days: 7

@@ -575,6 +575,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     val aiBody = (if (aiCode in 200..299) ai.inputStream else ai.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
     ai.disconnect()
     if (aiCode !in 200..299) error("Gemini API error: $aiBody")
+    logGeminiUsage(aiBody, "video_chunk_analysis")
     val candidates = JSONObject(aiBody).optJSONArray("candidates") ?: error("Gemini tidak memberi hasil")
     val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: error("Hasil AI kosong")
     val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
@@ -615,6 +616,25 @@ private fun deleteGeminiFile(name: String, apiKey: String) {
         android.util.Log.w("AutoClipAI", "Gemini temporary file cleanup failed", error)
     } finally {
         connection?.disconnect()
+    }
+}
+
+
+/**
+ * Log only Gemini token counters. Never log prompts, transcripts, video data, or API keys.
+ */
+private fun logGeminiUsage(responseBody: String, operation: String) {
+    try {
+        val usage = JSONObject(responseBody).optJSONObject("usageMetadata") ?: return
+        val promptTokens = usage.optInt("promptTokenCount", -1)
+        val candidateTokens = usage.optInt("candidatesTokenCount", -1)
+        val totalTokens = usage.optInt("totalTokenCount", -1)
+        android.util.Log.i(
+            "AutoClipAI_Tokens",
+            "operation=$operation prompt=$promptTokens candidates=$candidateTokens total=$totalTokens"
+        )
+    } catch (error: Exception) {
+        android.util.Log.w("AutoClipAI_Tokens", "Unable to parse Gemini usage metadata", error)
     }
 }
 
@@ -682,6 +702,7 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
     val body = (if (code in 200..299) ai.inputStream else ai.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
     ai.disconnect()
     if (code !in 200..299) error("Gemini subtitle error: $body")
+    logGeminiUsage(body, "clip_transcription")
     val parts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
         ?: error("Gemini tidak mengembalikan subtitle")
     val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
@@ -835,6 +856,7 @@ Kembalikan HANYA JSON valid dengan bentuk: {"hook":"","title":"","caption":"","h
         val code = conn.responseCode
         val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) error("Hook/metadata AI HTTP $code: $response")
+        logGeminiUsage(response, "hook_and_social_metadata")
         val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?: error("Hook/metadata AI kosong")
         val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }

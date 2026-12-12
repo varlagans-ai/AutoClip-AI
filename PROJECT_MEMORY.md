@@ -99,3 +99,10 @@ Fitur berikut pernah masuk kode dan dibuild; ini bukan bukti seluruhnya sudah lo
 - Penghapusan file sementara mengurangi retensi/penumpukan file, bukan token yang sudah dipakai saat analisis.
 - Build #63 membuktikan versi kode konsolidasi hook/metadata bisa dikompilasi; versi 0.1.3 mencakup perbaikan penyimpanan metadata, prompt JSON, dan cleanup file yang masih menunggu build.
 - Perlu ukur penggunaan token dari response usageMetadata (promptTokenCount/candidatesTokenCount) pada run nyata sebelum membuat klaim penghematan kuota.
+
+
+## Instrumentasi token Gemini — pekerjaan berikutnya
+- Menambahkan pembacaan response `usageMetadata` untuk tiga operasi: analisis video sumber per 20 menit, transkripsi subtitle tiap klip, dan hook + metadata sosial.
+- Log hanya penghitung prompt/candidate/total token melalui tag Android Logcat `AutoClipAI_Tokens`; tidak mencatat prompt, transkrip, isi video, maupun API key.
+- Angka aktual baru tersedia ketika aplikasi menjalankan permintaan Gemini setelah APK hasil build dipasang. Nilai -1 berarti properti tidak dikirim oleh respons.
+- Ini instrumentasi pengukuran, belum optimasi penghematan token. Selanjutnya rancang reuse upload sumber per chunk untuk menghindari upload ulang klip, setelah evaluasi timestamp dan cleanup lifecycle.

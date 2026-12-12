@@ -1,6 +1,9 @@
 package com.autoclip.ai
 
 import android.content.ContentValues
+import android.content.Intent
+import android.app.Activity
+import android.content.pm.PackageManager
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
@@ -176,16 +179,21 @@ fun AutoClipApp() {
                             val source = videoUri ?: return@Button
                             if (apiKey.isBlank()) { status = "Masukkan Gemini API key terlebih dahulu."; return@Button }
                             isAnalyzing = true
-                            status = "Menganalisis perubahan visual video..."
-                            scope.launch {
-                                try {
-                                    val results = withContext(Dispatchers.IO) { analyzeAndExport(context, source, apiKey.trim()) }
-                                    exportedUris = results
-                                    status = "${results.size} klip berhasil disimpan ke folder Movies/AutoClip AI."
-                                } catch (e: Exception) {
-                                    status = "Gagal memproses: ${e.message ?: "format video tidak didukung"}"
-                                } finally { isAnalyzing = false }
+                            status = "Proses berjalan di latar belakang. Pantau notifikasi AutoClip AI."
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                (context as? Activity)?.requestPermissions(
+                                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2401
+                                )
                             }
+                            val serviceIntent = Intent(context, ClipProcessingService::class.java).apply {
+                                action = ClipProcessingService.ACTION_START
+                                putExtra(ClipProcessingService.EXTRA_VIDEO_URI, source.toString())
+                                putExtra(ClipProcessingService.EXTRA_API_KEY, apiKey.trim())
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent)
+                            else context.startService(serviceIntent)
                         },
                         enabled = videoUri != null && !isAnalyzing,
                         modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -221,8 +229,8 @@ fun AutoClipApp() {
 
 private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
 
-private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String): List<Uri> {
-    val clips = analyzeVideoWithGemini(context, uri, apiKey)
+private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, onProgress: (String) -> Unit = {}): List<Uri> {
+    val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
     if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
     val saved = mutableListOf<Uri>()
     val retriever = MediaMetadataRetriever()
@@ -232,6 +240,7 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
     retriever.release()
     if (totalUs <= 0L) error("durasi video tidak terbaca")
     for ((index, clip) in clips.withIndex()) {
+        onProgress("Membuat klip ${index + 1}/${clips.size}: memotong video...")
         val startUs = (clip.startSeconds * 1_000_000L).coerceIn(0L, totalUs - 1L)
         val endUs = minOf(totalUs, startUs + clip.durationSeconds * 1_000_000L)
         if (endUs <= startUs) continue
@@ -239,7 +248,9 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
         val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
+            onProgress("Klip ${index + 1}/${clips.size}: membuat subtitle otomatis...")
             val captions = transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
+            onProgress("Klip ${index + 1}/${clips.size}: render vertikal 9:16...")
             renderVerticalWithCaptions(context, temp, rendered, captions)
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
@@ -261,7 +272,7 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
     return saved
 }
 
-private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, apiKey: String): List<ClipRange> {
+private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, apiKey: String, onProgress: (String) -> Unit = {}): List<ClipRange> {
     val meta = MediaMetadataRetriever()
     meta.setDataSource(context, uri)
     val totalSeconds = (meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000L
@@ -272,6 +283,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
     val allClips = mutableListOf<ClipRange>()
     val chunkCount = ((totalSeconds + chunkSeconds - 1L) / chunkSeconds).toInt()
     for (chunkIndex in 0 until chunkCount) {
+        onProgress("Menganalisis bagian ${chunkIndex + 1}/$chunkCount dari video...")
         val offset = chunkIndex * chunkSeconds
         val length = minOf(chunkSeconds, totalSeconds - offset)
         val chunk = File(context.cacheDir, "autoclip_scan_${System.currentTimeMillis()}_$chunkIndex.mp4")

@@ -333,7 +333,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     val candidates = JSONObject(aiBody).optJSONArray("candidates") ?: error("Gemini tidak memberi hasil")
     val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: error("Hasil AI kosong")
     val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
-    val json = Regex("\\\\{[\\\\s\\\\S]*\\\\}").find(answer)?.value ?: error("Format jawaban AI tidak dikenali: $answer")
+    val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: error("Format jawaban AI tidak dikenali: $answer")
     val array = JSONObject(json).optJSONArray("clips") ?: error("AI tidak mengembalikan daftar klip.")
     val result = mutableListOf<ClipRange>()
     for (i in 0 until array.length()) {

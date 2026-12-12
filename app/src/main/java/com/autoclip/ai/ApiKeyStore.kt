@@ -45,9 +45,14 @@ object ApiKeyStore {
 
         val legacy = prefs.getString(LEGACY_KEY, null).orEmpty()
         if (legacy.isNotBlank()) {
-            save(context, legacy)
+            return try {
+                save(context, legacy)
+                legacy
+            } catch (_: Exception) {
+                ""
+            }
         }
-        return legacy
+        return ""
     }
 
     fun save(context: Context, apiKey: String) {

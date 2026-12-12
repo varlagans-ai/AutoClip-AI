@@ -161,7 +161,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("VERSI 0.1.1 • BETA", color = Color(0xFF65D6B2),
+                    Text("VERSI 0.1.2 • BETA", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -204,7 +204,7 @@ fun AutoClipApp() {
                             }, enabled = apiKey.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                                 Text(if (keySaved) "API KEY TERSIMPAN" else "SIMPAN API KEY")
                             }
-                            Text(if (keySaved) "API key tersimpan di penyimpanan privat aplikasi." else "Tempel API key, lalu tekan Simpan API Key.", color = if (keySaved) Color(0xFF65D6B2) else Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                            Text(if (keySaved) "API key tersimpan terenkripsi dengan Android Keystore." else "Tempel API key, lalu tekan Simpan API Key.", color = if (keySaved) Color(0xFF65D6B2) else Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                             Text("Video diunggah ke Google untuk dianalisis.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                         }
                     }

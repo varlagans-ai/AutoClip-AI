@@ -114,3 +114,10 @@ Fitur berikut pernah masuk kode dan dibuild; ini bukan bukti seluruhnya sudah lo
 - Perubahan: normalisasi kandidat ke target 40 detik dengan menjaga momen pilihan AI tetap dekat bagian tengah; durasi lebih pendek hanya bila potongan sumber sendiri kurang dari 40 detik.
 - Subtitle memakai durasi aktual file hasil potong untuk batas timestamp, membuang timestamp di luar rentang, membatasi satu rentang maksimal 3,5 detik, menggabungkan duplikat berdekatan, dan memotong subtitle sebelumnya sebelum subtitle berikutnya agar tidak saling aktif.
 - Belum dinyatakan lolos perangkat. Wajib cek compile, artifact, lalu uji video nyata untuk durasi aktual, sinkronisasi subtitle, klip di ujung chunk, dan audio.
+
+
+## Penyempurnaan tampilan teks video — pekerjaan berikutnya
+- Permintaan pengguna: hook dan background teks terlihat jelek; subtitle diinginkan tanpa background.
+- Perubahan: hapus panel rounded rectangle subtitle; subtitle tetap putih dengan outline hitam untuk kontras.
+- Hook: hapus panel ungu, gunakan teks putih tebal dengan outline hitam, sedikit lebih kecil dan maksimal dua baris.
+- Wajib uji hasil render di berbagai footage terang/gelap sebelum menganggap desain final.

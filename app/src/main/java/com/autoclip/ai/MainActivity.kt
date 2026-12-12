@@ -770,7 +770,6 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
 private class TimedCaptionOverlay(private val captions: List<CaptionRange>, private val style: Int = 0) : CanvasOverlay(true) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(if (this@TimedCaptionOverlay.style == 0) "sans-serif-black" else "sans-serif-medium", Typeface.BOLD) }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f }
-    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (this@TimedCaptionOverlay.style == 0) 0xDD17132F.toInt() else 0x99000000.toInt() }
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         val sec = presentationTimeUs / 1_000_000.0
         val caption = captions
@@ -811,9 +810,7 @@ private class TimedCaptionOverlay(private val captions: List<CaptionRange>, priv
         }
         val lineHeight = size * 1.18f
         val centerY = canvas.height * 0.80f
-        val top = centerY - (lines.size * lineHeight) / 2f - size * 0.35f
-        val bottom = centerY + (lines.size * lineHeight) / 2f + size * 0.35f
-        canvas.drawRoundRect(RectF(canvas.width * 0.06f, top, canvas.width * 0.94f, bottom), 18f, 18f, panel)
+        // Transparent subtitle: retain only a dark outline for readability.
         lines.forEachIndexed { index, value ->
             val y = centerY + (index - (lines.size - 1) / 2f) * lineHeight
             canvas.drawText(value, canvas.width / 2f, y, stroke)
@@ -888,15 +885,20 @@ Kembalikan HANYA JSON valid dengan bentuk: {"hook":"","title":"","caption":"","h
 
 @OptIn(UnstableApi::class)
 private class TimedHookOverlay(private val hook: String) : CanvasOverlay(true) {
-    private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEE6C4DFF.toInt() }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
     }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK; textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 9f
+    }
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         if (presentationTimeUs > 3_000_000L) return
-        val size = canvas.height * 0.052f
+        val size = canvas.height * 0.046f
         text.textSize = size
+        outline.textSize = size
         val maxWidth = canvas.width * 0.84f
         val lines = mutableListOf<String>()
         var line = ""
@@ -909,11 +911,11 @@ private class TimedHookOverlay(private val hook: String) : CanvasOverlay(true) {
         val shown = lines.take(2)
         val lineHeight = size * 1.18f
         val centerY = canvas.height * 0.20f
-        val pad = size * 0.55f
-        val top = centerY - shown.size * lineHeight / 2f - pad
-        val bottom = centerY + shown.size * lineHeight / 2f + pad
-        canvas.drawRoundRect(RectF(canvas.width * 0.07f, top, canvas.width * 0.93f, bottom), 24f, 24f, background)
-        shown.forEachIndexed { i, value -> canvas.drawText(value, canvas.width / 2f, centerY + (i - (shown.size - 1) / 2f) * lineHeight, text) }
+        shown.forEachIndexed { i, value ->
+            val y = centerY + (i - (shown.size - 1) / 2f) * lineHeight
+            canvas.drawText(value, canvas.width / 2f, y, outline)
+            canvas.drawText(value, canvas.width / 2f, y, text)
+        }
     }
 }
 

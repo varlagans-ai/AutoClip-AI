@@ -214,19 +214,19 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
         val startUs = (clip.startSeconds * 1_000_000L).coerceIn(0L, totalUs - 1L)
         val endUs = minOf(totalUs, startUs + clip.durationSeconds * 1_000_000L)
         if (endUs <= startUs) continue
-        val temp = File(context.cacheDir, "autoclip_\${System.currentTimeMillis()}_$index.mp4")
+        val temp = File(context.cacheDir, "autoclip_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_\${index + 1}_\${System.currentTimeMillis()}.mp4")
+                put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                 if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AutoClip AI")
             }
             val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("tidak bisa membuat file klip \${index + 1} di galeri")
+                ?: error("tidak bisa membuat file klip ${index + 1} di galeri")
             try {
                 context.contentResolver.openOutputStream(outputUri)?.use { out -> temp.inputStream().use { it.copyTo(out) } }
-                    ?: error("tidak bisa menyimpan klip \${index + 1}")
+                    ?: error("tidak bisa menyimpan klip ${index + 1}")
                 saved.add(outputUri)
             } catch (e: Exception) {
                 context.contentResolver.delete(outputUri, null, null)
@@ -250,7 +250,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
     for (chunkIndex in 0 until chunkCount) {
         val offset = chunkIndex * chunkSeconds
         val length = minOf(chunkSeconds, totalSeconds - offset)
-        val chunk = File(context.cacheDir, "autoclip_scan_\${System.currentTimeMillis()}_$chunkIndex.mp4")
+        val chunk = File(context.cacheDir, "autoclip_scan_${System.currentTimeMillis()}_$chunkIndex.mp4")
         try {
             trimMp4(context, uri, chunk, offset * 1_000_000L, (offset + length) * 1_000_000L, rotation)
             allClips.addAll(uploadAndAnalyzeGeminiChunk(chunk, apiKey, offset, length))

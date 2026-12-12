@@ -94,12 +94,23 @@ class ClipProcessingService : Service() {
     }
 
     private fun estimateProgress(message: String): Int {
+        val upload = Regex("Upload bagian (\\d+)/(\\d+): (\\d+)%").find(message)
+        if (upload != null) {
+            val current = upload.groupValues[1].toIntOrNull() ?: 1
+            val total = upload.groupValues[2].toIntOrNull() ?: 1
+            val percent = upload.groupValues[3].toIntOrNull() ?: 0
+            return (5 + ((current - 1) * 30 / total) + (percent * 30 / (100 * total))).coerceIn(5, 40)
+        }
         val scan = Regex("bagian (\\d+)/(\\d+)").find(message)
         if (scan != null) {
             val current = scan.groupValues[1].toIntOrNull() ?: 1
             val total = scan.groupValues[2].toIntOrNull() ?: 1
-            return (5 + 35 * current / total).coerceIn(5, 40)
+            return (5 + 30 * current / total).coerceIn(5, 35)
         }
+        if (message.contains("Memotong video bagian")) return 4
+        if (message.contains("Menunggu Google memproses")) return 37
+        if (message.contains("Google memproses video")) return 38
+        if (message.contains("AI sedang memilih")) return 40
         val clip = Regex("Klip (\\d+)/(\\d+)").find(message) ?: Regex("Membuat klip (\\d+)/(\\d+)").find(message)
         if (clip != null) {
             val current = clip.groupValues[1].toIntOrNull() ?: 1

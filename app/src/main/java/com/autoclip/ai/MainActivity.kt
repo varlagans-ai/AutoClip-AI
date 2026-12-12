@@ -161,7 +161,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("VERSI 0.1.2 • BETA", color = Color(0xFF65D6B2),
+                    Text("VERSI 0.1.3 • BETA", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -419,7 +419,7 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
         val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
-            val captions = if (subtitlesEnabled || hookEnabled) {
+            val captions = if (subtitlesEnabled || hookEnabled || socialTextEnabled) {
                 onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
                 transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
             } else emptyList()

@@ -6,7 +6,7 @@ Dokumen ini adalah catatan proyek yang wajib diperbarui saat ada keputusan tekni
 - Nama aplikasi: AutoClip AI.
 - Nama file APK: AutoClip-AI-vX.Y.Z.apk.
 - Android applicationId: com.autoclip.ai. Jangan ubah tanpa rencana migrasi.
-- Versi baseline yang sedang disiapkan: 0.1.1, versionCode 2.
+- Versi kerja berikutnya: 0.1.3, versionCode 4.
 - Distribusi awal: APK mandiri; Play Store setelah stabil.
 - Prioritas: kualitas, keamanan, biaya terukur, UX sederhana, build terverifikasi.
 - Monetisasi yang dipertimbangkan: Free + Pro + kredit AI. Jangan implementasikan billing sebelum stabilitas dan biaya dihitung.
@@ -90,3 +90,12 @@ Fitur berikut pernah masuk kode dan dibuild; ini bukan bukti seluruhnya sudah lo
 - Subtitle tetap permintaan terpisah karena butuh timestamp. Analisis momen sumber tetap dibagi per 20 menit.
 - Penghematan yang diharapkan: satu permintaan teks tambahan per klip saat hook dan metadata sama-sama aktif. Ini mengurangi request/latensi, tetapi belum tentu memangkas token video terbesar secara signifikan.
 - Belum ada pengukuran token API aktual dan belum diuji di perangkat. Build dan tes perangkat tetap wajib sebelum klaim berhasil.
+
+
+## Optimasi kuota dan privasi — versi 0.1.3
+- Hook + metadata sosial per klip digabung ke satu permintaan Gemini JSON; subtitle tetap terpisah karena timestamp.
+- Transkripsi klip tetap dijalankan saat fitur metadata sosial aktif, sekalipun subtitle dan hook dimatikan, agar judul/caption/hashtag tetap punya konteks ucapan.
+- Tambah DELETE Files API pada blok finally untuk file video sumber per 20 menit dan file klip untuk subtitle. Penghapusan best-effort; kegagalan dicatat di Logcat dan tidak menggagalkan ekspor. Google menyatakan file otomatis kedaluwarsa setelah 48 jam; penghapusan manual dilakukan setelah pemakaian selesai.
+- Penghapusan file sementara mengurangi retensi/penumpukan file, bukan token yang sudah dipakai saat analisis.
+- Build #63 membuktikan versi kode konsolidasi hook/metadata bisa dikompilasi; versi 0.1.3 mencakup perbaikan penyimpanan metadata, prompt JSON, dan cleanup file yang masih menunggu build.
+- Perlu ukur penggunaan token dari response usageMetadata (promptTokenCount/candidatesTokenCount) pada run nyata sebelum membuat klaim penghematan kuota.

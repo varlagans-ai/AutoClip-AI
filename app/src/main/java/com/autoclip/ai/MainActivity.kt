@@ -93,7 +93,7 @@ fun AutoClipApp() {
     var editorEnd by remember { mutableFloatStateOf(0f) }
     var editorDeleteConfirm by remember { mutableStateOf(false) }
     var editorBusy by remember { mutableStateOf(false) }
-    var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
+    var apiKey by remember { mutableStateOf(ApiKeyStore.load(context)) }
     var keySaved by remember { mutableStateOf(apiKey.isNotBlank()) }
     val settings = remember { context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE) }
     var subtitlesEnabled by remember { mutableStateOf(settings.getBoolean("subtitles_enabled", true)) }
@@ -192,11 +192,15 @@ fun AutoClipApp() {
                                 placeholder = { Text("Tempel API key dari Google AI Studio") }, singleLine = true,
                                 visualTransformation = PasswordVisualTransformation())
                             Button(onClick = {
-                                context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE)
-                                    .edit().putString("gemini_api_key", apiKey.trim()).apply()
-                                apiKey = apiKey.trim()
-                                keySaved = apiKey.isNotBlank()
-                                status = if (keySaved) "Gemini API key berhasil disimpan." else "API key masih kosong."
+                                try {
+                                    ApiKeyStore.save(context, apiKey.trim())
+                                    apiKey = apiKey.trim()
+                                    keySaved = apiKey.isNotBlank()
+                                    status = if (keySaved) "Gemini API key tersimpan terenkripsi." else "API key masih kosong."
+                                } catch (error: Exception) {
+                                    keySaved = false
+                                    status = "Gagal mengamankan API key: " + (error.message ?: "kesalahan penyimpanan")
+                                }
                             }, enabled = apiKey.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                                 Text(if (keySaved) "API KEY TERSIMPAN" else "SIMPAN API KEY")
                             }

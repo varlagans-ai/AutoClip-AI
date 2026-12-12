@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ class ClipProcessingService : Service() {
         const val EXTRA_API_KEY = "api_key"
         private const val CHANNEL_ID = "autoclip_processing"
         private const val NOTIFICATION_ID = 4107
+        val processingState = mutableStateOf(false)
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -44,16 +46,19 @@ class ClipProcessingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action != ACTION_START) {
+            processingState.value = false
             stopSelf(startId)
             return START_NOT_STICKY
         }
         val uriText = intent.getStringExtra(EXTRA_VIDEO_URI)
         val apiKey = intent.getStringExtra(EXTRA_API_KEY)
         if (uriText.isNullOrBlank() || apiKey.isNullOrBlank()) {
+            processingState.value = false
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
+        processingState.value = true
         startForeground(NOTIFICATION_ID, buildNotification("Menyiapkan pemrosesan video...", true))
         serviceScope.launch {
             try {
@@ -70,6 +75,7 @@ class ClipProcessingService : Service() {
                 val message = error.message?.take(180) ?: "Terjadi kesalahan saat memproses video."
                 manager.notify(NOTIFICATION_ID, buildNotification("Gagal: $message", false, true))
             } finally {
+                processingState.value = false
                 stopForeground(STOP_FOREGROUND_DETACH)
                 stopSelf(startId)
             }

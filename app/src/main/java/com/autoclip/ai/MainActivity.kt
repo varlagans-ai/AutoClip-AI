@@ -235,13 +235,11 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
         val endUs = minOf(totalUs, startUs + clip.durationSeconds * 1_000_000L)
         if (endUs <= startUs) continue
         val temp = File(context.cacheDir, "autoclip_${System.currentTimeMillis()}_$index.mp4")
+        val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
             val captions = transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
-            val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
-            try {
-                renderVerticalWithCaptions(context, temp, rendered, captions)
-            } finally { temp.delete() }
+            renderVerticalWithCaptions(context, temp, rendered, captions)
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -257,7 +255,7 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
                 context.contentResolver.delete(outputUri, null, null)
                 throw e
             }
-        } finally { temp.delete(); File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4").delete() }
+        } finally { temp.delete(); rendered.delete() }
     }
     return saved
 }

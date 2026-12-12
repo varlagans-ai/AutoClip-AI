@@ -331,6 +331,7 @@ private fun trimMp4(context: android.content.Context, uri: Uri, output: File, st
             val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: continue
             if (mime.startsWith("video/") || mime.startsWith("audio/")) {
                 trackMap[i] = muxer.addTrack(format)
+                extractor.selectTrack(i)
             }
         }
         if (trackMap.isEmpty()) error("track audio/video tidak ditemukan")
@@ -338,8 +339,12 @@ private fun trimMp4(context: android.content.Context, uri: Uri, output: File, st
         muxer.start()
         extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val firstSampleTimeUs = extractor.sampleTime.coerceAtLeast(0L)
-        val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
+        val maxInputSize = (0 until extractor.trackCount).mapNotNull { i ->
+            try { extractor.getTrackFormat(i).getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) } catch (_: Exception) { null }
+        }.maxOrNull() ?: (8 * 1024 * 1024)
+        val buffer = ByteBuffer.allocate(maxOf(8 * 1024 * 1024, maxInputSize))
         val info = android.media.MediaCodec.BufferInfo()
+        var writtenSamples = 0
         while (true) {
             val track = extractor.sampleTrackIndex
             if (track < 0) break
@@ -352,10 +357,16 @@ private fun trimMp4(context: android.content.Context, uri: Uri, output: File, st
                 if (size < 0) break
                 info.set(0, size, sampleTime - firstSampleTimeUs, extractor.sampleFlags)
                 muxer.writeSampleData(dstTrack, buffer, info)
+                writtenSamples++
             }
             if (!extractor.advance()) break
         }
+        if (writtenSamples == 0) error("Tidak ada frame video/audio yang berhasil dipotong. Ekspor dibatalkan.")
         muxer.stop()
+        if (!output.exists() || output.length() < 100_000L) error("Hasil ekspor terlalu kecil atau kosong (" + output.length() + " byte).")
+    } catch (e: Exception) {
+        output.delete()
+        throw e
     } finally {
         try { muxer.release() } catch (_: Exception) {}
         extractor.release()

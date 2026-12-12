@@ -401,11 +401,15 @@ private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, 
 
 suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, socialTextEnabled: Boolean = true, outputHeight: Int = 1920, onProgress: (String) -> Unit = {}): List<Uri> {
     val remoteFiles = mutableMapOf<String, String>()
-    val clips = analyzeVideoWithGemini(context, uri, apiKey, remoteFiles, onProgress)
+    val clips = try { analyzeVideoWithGemini(context, uri, apiKey, remoteFiles, onProgress) } catch (error: Exception) {
+        remoteFiles.forEach { (name, _) -> deleteGeminiFile(name, apiKey) }
+        throw error
+    }
     if (clips.isEmpty()) {
         remoteFiles.forEach { (name, _) -> deleteGeminiFile(name, apiKey) }
         error("AI tidak menemukan momen yang layak dijadikan klip.")
     }
+    try {
     onProgress("AI memilih ${clips.size} klip terbaik. Skor: ${clips.joinToString(", ") { it.score.toString() }}")
     val saved = mutableListOf<Uri>()
     val retriever = MediaMetadataRetriever()
@@ -465,8 +469,10 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
             }
         } finally { temp.delete(); rendered.delete() }
     }
-    remoteFiles.forEach { (name, _) -> deleteGeminiFile(name, apiKey) }
     return saved
+    } finally {
+        remoteFiles.forEach { (name, _) -> deleteGeminiFile(name, apiKey) }
+    }
 }
 
 private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, apiKey: String, remoteFiles: MutableMap<String, String>, onProgress: (String) -> Unit = {}): List<ClipRange> {

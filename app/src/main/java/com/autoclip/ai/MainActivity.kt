@@ -78,6 +78,8 @@ fun AutoClipApp() {
     var durationMs by remember { mutableLongStateOf(0L) }
     var status by remember { mutableStateOf("Pilih video untuk mulai") }
     val serviceRunning by ClipProcessingService.processingState
+    val liveProgress by ClipProcessingService.progressPercent
+    val liveMessage by ClipProcessingService.progressMessage
     var exportedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
     var keySaved by remember { mutableStateOf(apiKey.isNotBlank()) }
@@ -202,6 +204,27 @@ fun AutoClipApp() {
                         Icon(Icons.Rounded.AutoAwesome, null)
                         Spacer(Modifier.width(8.dp))
                         Text(if (serviceRunning) "SEDANG MEMPROSES..." else "DETEKSI & EKSPOR KLIP")
+                    }
+                }
+                item {
+                    Surface(color = Color(0xFF1B1D2A), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("MONITOR PROSES", color = Color(0xFF9B8CFF), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.weight(1f))
+                                Surface(color = if (serviceRunning) Color(0xFF173C34) else Color(0xFF303243), shape = RoundedCornerShape(50)) {
+                                    Text(if (serviceRunning) "BERJALAN" else "SIAP", modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = if (serviceRunning) Color(0xFF65D6B2) else Color(0xFFB8B9C8), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text("$liveProgress%", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (serviceRunning) "progres perkiraan tahap" else "progres sesi terakhir", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                            }
+                            LinearProgressIndicator(progress = { liveProgress.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Color(0xFF65D6B2), trackColor = Color(0xFF353748))
+                            Text(liveMessage, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                            Text("Monitor diperbarui otomatis saat tahap proses berubah.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 item {

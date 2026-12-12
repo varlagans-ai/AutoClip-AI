@@ -418,6 +418,15 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
     val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
     retriever.release()
     if (totalUs <= 0L) error("durasi video tidak terbaca")
+    val captionsByClip = if (subtitlesEnabled || hookEnabled || socialTextEnabled) {
+        val result = mutableMapOf<Long, List<CaptionRange>>()
+        val groups = clips.groupBy { it.sourceFileName }
+        for ((groupIndex, group) in groups.values.withIndex()) {
+            onProgress("Membaca ucapan untuk ${group.size} klip dari bagian sumber ${groupIndex + 1}/${groups.size}...")
+            result.putAll(transcribeClipsWithGemini(group, apiKey))
+        }
+        result
+    } else emptyMap()
     for ((index, clip) in clips.withIndex()) {
         onProgress("Membuat klip ${index + 1}/${clips.size}: memotong video...")
         val startUs = (clip.startSeconds * 1_000_000L).coerceIn(0L, totalUs - 1L)
@@ -435,10 +444,11 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
                         .coerceAtLeast(0.0)
                 } finally { clipMeta.release() }
             }
-            val captions = if (subtitlesEnabled || hookEnabled || socialTextEnabled) {
-                onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
-                transcribeClipWithGemini(clip.sourceFileUri, clip.sourceMimeType, apiKey, clip.startSeconds - clip.sourceChunkOffsetSeconds, actualClipDurationSeconds)
-            } else emptyList()
+            val captions = captionsByClip[clip.startSeconds].orEmpty().filter {
+                it.startSeconds < actualClipDurationSeconds && it.endSeconds > 0.0
+            }.map {
+                it.copy(startSeconds = it.startSeconds.coerceIn(0.0, actualClipDurationSeconds), endSeconds = it.endSeconds.coerceIn(0.0, actualClipDurationSeconds))
+            }
             var hook: String? = null
             if (hookEnabled || socialTextEnabled) {
                 onProgress("Klip ${index + 1}/${clips.size}: membuat hook dan metadata dalam satu permintaan AI...")
@@ -667,13 +677,25 @@ private fun logGeminiUsage(responseBody: String, operation: String) {
 
 private data class CaptionRange(val startSeconds: Double, val endSeconds: Double, val text: String)
 
-private fun transcribeClipWithGemini(fileUri: String, mimeType: String, apiKey: String, clipStartSeconds: Long, clipDurationSeconds: Double): List<CaptionRange> {
-    val prompt = """Dengarkan ucapan dalam video ini HANYA pada rentang waktu ${"%.2f".format(java.util.Locale.US, clipStartSeconds)} sampai ${"%.2f".format(java.util.Locale.US, clipStartSeconds + clipDurationSeconds)} detik. Buat subtitle Bahasa Indonesia yang akurat untuk rentang tersebut saja. Jangan menerjemahkan jika pembicara memakai bahasa Indonesia. Pecah menjadi potongan pendek 2-7 kata. Sertakan waktu mulai dan selesai dalam DETIK relatif terhadap awal rentang klip (0 sampai ${"%.2f".format(java.util.Locale.US, clipDurationSeconds)}), bukan waktu video sumber. Setiap subtitle idealnya tampil 0,5-3 detik. Jangan menebak kata yang tidak terdengar. Abaikan musik dan efek suara. Jika tidak ada ucapan, kembalikan array kosong. Kembalikan HANYA JSON valid: {"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}"""
+private fun transcribeClipsWithGemini(clips: List<ClipRange>, apiKey: String): Map<Long, List<CaptionRange>> {
+    if (clips.isEmpty()) return emptyMap()
+    val first = clips.first()
+    val segments = JSONArray()
+    clips.forEachIndexed { index, clip ->
+        val start = clip.startSeconds - clip.sourceChunkOffsetSeconds
+        segments.put(JSONObject()
+            .put("id", index)
+            .put("start_seconds", start)
+            .put("end_seconds", start + clip.durationSeconds))
+    }
+    val prompt = """Dengarkan video sumber. Buat subtitle Bahasa Indonesia HANYA untuk rentang klip yang tercantum pada JSON segmen berikut: $segments
+Kembalikan satu objek untuk setiap id. Untuk setiap segmen, waktu subtitle harus relatif terhadap awal segmen tersebut (mulai dari 0, bukan waktu video sumber). Pecah menjadi potongan pendek 2-7 kata, idealnya 0,5-3 detik. Jangan menerjemahkan bahasa Indonesia, jangan menebak kata yang tidak terdengar, abaikan musik/efek suara. Jika tidak ada ucapan pada segmen, captions boleh kosong.
+Kembalikan HANYA JSON valid dengan bentuk: {"clips":[{"id":0,"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))
-        .put(JSONObject().put("file_data", JSONObject().put("mime_type", mimeType).put("file_uri", fileUri))))))
+        .put(JSONObject().put("file_data", JSONObject().put("mime_type", first.sourceMimeType).put("file_uri", first.sourceFileUri))))))
     val ai = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 180000; doOutput = true
+        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 240000; doOutput = true
         setRequestProperty("Content-Type", "application/json")
     }
     ai.outputStream.use { it.write(req.toString().toByteArray(Charsets.UTF_8)) }
@@ -681,53 +703,41 @@ private fun transcribeClipWithGemini(fileUri: String, mimeType: String, apiKey: 
     val body = (if (code in 200..299) ai.inputStream else ai.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
     ai.disconnect()
     if (code !in 200..299) error("Gemini subtitle error: $body")
-    logGeminiUsage(body, "clip_transcription")
+    logGeminiUsage(body, "batch_clip_transcription")
     val parts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
         ?: error("Gemini tidak mengembalikan subtitle")
     val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
     val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: error("Format subtitle tidak dikenali")
-    val array = JSONObject(json).optJSONArray("captions") ?: JSONArray()
-    val captions = mutableListOf<CaptionRange>()
+    val array = JSONObject(json).optJSONArray("clips") ?: JSONArray()
+    val output = mutableMapOf<Long, List<CaptionRange>>()
     for (i in 0 until array.length()) {
         val item = array.optJSONObject(i) ?: continue
-        val start = item.optDouble("start_seconds", Double.NaN)
-        val end = item.optDouble("end_seconds", Double.NaN)
-        val text = item.optString("text").trim()
-        if (start.isFinite() && end.isFinite() && start >= 0 && end > start && text.isNotBlank() && clipDurationSeconds > 0.0) {
-            val safeStart = start.coerceIn(0.0, clipDurationSeconds)
-            val safeEnd = end.coerceIn(0.0, clipDurationSeconds)
-            if (safeEnd - safeStart >= 0.20) {
-                captions.add(CaptionRange(safeStart, minOf(safeEnd, safeStart + 3.5), text))
-            }
+        val id = item.optInt("id", -1)
+        val clip = clips.getOrNull(id) ?: continue
+        val captionsArray = item.optJSONArray("captions") ?: JSONArray()
+        val duration = clip.durationSeconds.toDouble()
+        val captions = mutableListOf<CaptionRange>()
+        for (j in 0 until captionsArray.length()) {
+            val caption = captionsArray.optJSONObject(j) ?: continue
+            val start = caption.optDouble("start_seconds", Double.NaN)
+            val end = caption.optDouble("end_seconds", Double.NaN)
+            val captionText = caption.optString("text").replace(Regex("\\s+"), " ").trim()
+            if (!start.isFinite() || !end.isFinite() || start < 0 || end <= start || captionText.isBlank()) continue
+            val safeStart = start.coerceIn(0.0, duration)
+            val safeEnd = minOf(end.coerceIn(0.0, duration), safeStart + 3.5)
+            if (safeEnd - safeStart >= 0.20) captions.add(CaptionRange(safeStart, safeEnd, captionText))
         }
-    }
-    // Rapikan hasil Gemini: buang duplikat dan potong rentang yang saling tumpang tindih.
-    val sorted = captions
-        .filter { it.endSeconds > it.startSeconds }
-        .sortedWith(compareBy<CaptionRange> { it.startSeconds }.thenBy { it.endSeconds })
-    val unique = mutableListOf<CaptionRange>()
-    for (item in sorted) {
-        val normalizedText = item.text.replace(Regex("\\s+"), " ").trim()
-        if (normalizedText.isBlank()) continue
-        val previous = unique.lastOrNull()
-        if (previous != null && previous.text.equals(normalizedText, ignoreCase = true) &&
-            item.startSeconds <= previous.endSeconds + 0.20) {
-            unique[unique.lastIndex] = previous.copy(endSeconds = maxOf(previous.endSeconds, item.endSeconds))
-        } else {
-            unique.add(item.copy(text = normalizedText))
+        val sorted = captions.sortedBy { it.startSeconds }
+        val nonOverlapping = mutableListOf<CaptionRange>()
+        for (index in sorted.indices) {
+            val current = sorted[index]
+            val nextStart = sorted.getOrNull(index + 1)?.startSeconds
+            val safeEnd = minOf(current.endSeconds, nextStart?.minus(0.04) ?: current.endSeconds)
+            if (safeEnd - current.startSeconds >= 0.20) nonOverlapping.add(current.copy(endSeconds = safeEnd))
         }
+        output[clip.startSeconds] = nonOverlapping
     }
-    // Trim the earlier caption at the next caption's start; never shift a late caption forward.
-    val nonOverlapping = mutableListOf<CaptionRange>()
-    for (index in unique.indices) {
-        val item = unique[index]
-        val nextStart = unique.getOrNull(index + 1)?.startSeconds
-        val safeEnd = minOf(item.endSeconds, nextStart?.minus(0.04) ?: item.endSeconds)
-        if (safeEnd - item.startSeconds < 0.20) continue
-        nonOverlapping.add(item.copy(endSeconds = safeEnd))
-    }
-    return nonOverlapping
-
+    return output
 }
 
 @OptIn(UnstableApi::class)

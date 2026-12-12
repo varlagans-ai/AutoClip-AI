@@ -252,7 +252,7 @@ fun AutoClipApp() {
 
 private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
 
-private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, onProgress: (String) -> Unit = {}): List<Uri> {
+suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, onProgress: (String) -> Unit = {}): List<Uri> {
     val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
     if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
     val saved = mutableListOf<Uri>()

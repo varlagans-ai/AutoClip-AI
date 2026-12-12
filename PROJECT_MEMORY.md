@@ -106,3 +106,11 @@ Fitur berikut pernah masuk kode dan dibuild; ini bukan bukti seluruhnya sudah lo
 - Log hanya penghitung prompt/candidate/total token melalui tag Android Logcat `AutoClipAI_Tokens`; tidak mencatat prompt, transkrip, isi video, maupun API key.
 - Angka aktual baru tersedia ketika aplikasi menjalankan permintaan Gemini setelah APK hasil build dipasang. Nilai -1 berarti properti tidak dikirim oleh respons.
 - Ini instrumentasi pengukuran, belum optimasi penghematan token. Selanjutnya rancang reuse upload sumber per chunk untuk menghindari upload ulang klip, setelah evaluasi timestamp dan cleanup lifecycle.
+
+
+## Perbaikan stabilitas subtitle dan durasi klip — pekerjaan 0.1.4
+- Laporan uji pengguna: subtitle kadang macet/bertumpuk; durasi klip bervariasi 16, 20, 30 detik meskipun target produk sekitar 40 detik.
+- Audit kode menemukan prompt analisis memang meminta rentang 15–45 detik dan parser menerima 10–45 detik; karena itu hasil 16/20/30 detik memang lolos.
+- Perubahan: normalisasi kandidat ke target 40 detik dengan menjaga momen pilihan AI tetap dekat bagian tengah; durasi lebih pendek hanya bila potongan sumber sendiri kurang dari 40 detik.
+- Subtitle memakai durasi aktual file hasil potong untuk batas timestamp, membuang timestamp di luar rentang, membatasi satu rentang maksimal 3,5 detik, menggabungkan duplikat berdekatan, dan memotong subtitle sebelumnya sebelum subtitle berikutnya agar tidak saling aktif.
+- Belum dinyatakan lolos perangkat. Wajib cek compile, artifact, lalu uji video nyata untuk durasi aktual, sinkronisasi subtitle, klip di ujung chunk, dan audio.

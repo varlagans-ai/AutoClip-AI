@@ -249,7 +249,7 @@ fun AutoClipApp() {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         InfoTile("Format", "MP4")
                         InfoTile("Deteksi", "Gemini AI")
-                        InfoTile("Durasi klip", "15–45 dtk")
+                        InfoTile("Durasi target", "40 dtk")
                     }
                 }
                 item {
@@ -419,9 +419,17 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
         val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
+            val actualClipDurationSeconds = run {
+                val clipMeta = MediaMetadataRetriever()
+                try {
+                    clipMeta.setDataSource(temp.absolutePath)
+                    ((clipMeta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0)
+                        .coerceAtLeast(0.0)
+                } finally { clipMeta.release() }
+            }
             val captions = if (subtitlesEnabled || hookEnabled || socialTextEnabled) {
                 onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
-                transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
+                transcribeClipWithGemini(temp, apiKey, actualClipDurationSeconds)
             } else emptyList()
             var hook: String? = null
             if (hookEnabled || socialTextEnabled) {
@@ -562,7 +570,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     }
     if (!ready) error("Analisis video terlalu lama. Coba ulangi dengan jaringan stabil.")
     onProgress("AI sedang memilih momen terbaik dari bagian $part/$totalParts...")
-    val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 5 sampai 7 kandidat momen TERBAIK yang benar-benar berbeda, masing-masing 15-45 detik. Jangan berhenti setelah menemukan 2 atau 3. Cari momen tersebar sepanjang potongan video, bukan hanya di awal. Prioritaskan hook kuat dalam 3 detik pertama, emosi/reaksi nyata, cerita dengan payoff, tips praktis, opini tajam, atau informasi mengejutkan. Nilai tiap kandidat 1-100 berdasarkan daya tarik, kejelasan konteks, potensi ditonton sampai selesai, dan bisa dipahami tanpa bagian sebelumnya. Hindari jeda, intro/outro, bagian kosong, pengulangan, kalimat terpotong, dan momen yang saling tumpang tindih. Setiap kandidat harus punya awal dan akhir yang utuh. Waktu relatif terhadap awal potongan ini (0 sampai $durationSeconds). Jangan mengarang kejadian atau menaikkan skor tanpa alasan. Jika potongan memang tidak punya cukup momen, berikan kandidat valid sebanyak yang tersedia. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"score":92,"reason":"hook kuat dan tips praktis"}]}"""
+    val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 5 sampai 7 kandidat momen TERBAIK yang benar-benar berbeda, target sekitar 40 detik per klip (ideal 38-42 detik). Pilih momen dengan konteks utuh; sistem akan menormalkan rentang menjadi 40 detik. Jangan berhenti setelah menemukan 2 atau 3. Cari momen tersebar sepanjang potongan video, bukan hanya di awal. Prioritaskan hook kuat dalam 3 detik pertama, emosi/reaksi nyata, cerita dengan payoff, tips praktis, opini tajam, atau informasi mengejutkan. Nilai tiap kandidat 1-100 berdasarkan daya tarik, kejelasan konteks, potensi ditonton sampai selesai, dan bisa dipahami tanpa bagian sebelumnya. Hindari jeda, intro/outro, bagian kosong, pengulangan, kalimat terpotong, dan momen yang saling tumpang tindih. Setiap kandidat harus punya awal dan akhir yang utuh. Waktu relatif terhadap awal potongan ini (0 sampai $durationSeconds). Jangan mengarang kejadian atau menaikkan skor tanpa alasan. Jika potongan memang tidak punya cukup momen, berikan kandidat valid sebanyak yang tersedia. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"score":92,"reason":"hook kuat dan tips praktis"}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))
         .put(JSONObject().put("file_data", JSONObject().put("mime_type", mime).put("file_uri", fileUri))))))
@@ -586,10 +594,15 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         val item = array.optJSONObject(i) ?: continue
         val start = item.optDouble("start_seconds", Double.NaN)
         val duration = item.optDouble("duration_seconds", Double.NaN)
-        if (!start.isFinite() || !duration.isFinite() || start < 0 || duration < 10) continue
-        val startSec = start.toLong().coerceIn(0L, durationSeconds - 1L)
-        val clipDuration = duration.toLong().coerceIn(10L, 45L).coerceAtMost(durationSeconds - startSec)
-        if (clipDuration >= 10L) result.add(ClipRange(offsetSeconds + startSec, clipDuration, item.optString("reason"), item.optInt("score", 50).coerceIn(1, 100)))
+        if (!start.isFinite() || !duration.isFinite() || start < 0 || duration < 8) continue
+        // Normalize each selected moment to 40 seconds while keeping it near the center.
+        // If the source chunk itself is shorter than 40 seconds, use the available duration.
+        val targetDuration = minOf(40L, durationSeconds)
+        if (targetDuration <= 0L) continue
+        val safeStartMax = (durationSeconds - targetDuration).coerceAtLeast(0L)
+        val candidateCenter = start + (duration.coerceIn(8.0, 90.0) / 2.0)
+        val normalizedStart = (candidateCenter - targetDuration / 2.0).toLong().coerceIn(0L, safeStartMax)
+        result.add(ClipRange(offsetSeconds + normalizedStart, targetDuration, item.optString("reason"), item.optInt("score", 50).coerceIn(1, 100)))
     }
     return result
     } finally {
@@ -640,7 +653,7 @@ private fun logGeminiUsage(responseBody: String, operation: String) {
 
 private data class CaptionRange(val startSeconds: Double, val endSeconds: Double, val text: String)
 
-private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSeconds: Long): List<CaptionRange> {
+private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSeconds: Double): List<CaptionRange> {
     val init = (URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"; connectTimeout = 30000; readTimeout = 30000; doOutput = true
         setRequestProperty("X-Goog-Upload-Protocol", "resumable")
@@ -689,7 +702,7 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
         Thread.sleep(4000)
     }
     if (!ready) error("Proses subtitle terlalu lama")
-    val prompt = """Dengarkan ucapan dalam video ini dan buat subtitle Bahasa Indonesia yang akurat. Jangan menerjemahkan jika pembicara memakai bahasa Indonesia. Pecah menjadi potongan pendek 2-7 kata yang mudah dibaca. Sertakan waktu mulai dan selesai dalam DETIK relatif terhadap awal klip (0 sampai $clipDurationSeconds). Jangan menebak kata yang tidak terdengar. Abaikan musik dan efek suara. Jika tidak ada ucapan, kembalikan array kosong. Kembalikan HANYA JSON valid: {"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}"""
+    val prompt = """Dengarkan ucapan dalam video ini dan buat subtitle Bahasa Indonesia yang akurat. Jangan menerjemahkan jika pembicara memakai bahasa Indonesia. Pecah menjadi potongan pendek 2-7 kata yang mudah dibaca. Sertakan waktu mulai dan selesai dalam DETIK relatif terhadap awal klip (0 sampai ${"%.2f".format(java.util.Locale.US, clipDurationSeconds)}). Setiap subtitle hanya 2-7 kata, idealnya tampil 0,5-3 detik dan harus mengikuti waktu ucapan dengan akurat. Jangan menebak kata yang tidak terdengar. Abaikan musik dan efek suara. Jika tidak ada ucapan, kembalikan array kosong. Kembalikan HANYA JSON valid: {"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))
         .put(JSONObject().put("file_data", JSONObject().put("mime_type", "video/mp4").put("file_uri", fileUri))))))
@@ -714,32 +727,38 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
         val start = item.optDouble("start_seconds", Double.NaN)
         val end = item.optDouble("end_seconds", Double.NaN)
         val text = item.optString("text").trim()
-        if (start.isFinite() && end.isFinite() && start >= 0 && end > start && text.isNotBlank()) {
-            captions.add(CaptionRange(start.coerceAtLeast(0.0), end.coerceAtMost(clipDurationSeconds.toDouble()), text))
+        if (start.isFinite() && end.isFinite() && start >= 0 && end > start && text.isNotBlank() && clipDurationSeconds > 0.0) {
+            val safeStart = start.coerceIn(0.0, clipDurationSeconds)
+            val safeEnd = end.coerceIn(0.0, clipDurationSeconds)
+            if (safeEnd - safeStart >= 0.20) {
+                captions.add(CaptionRange(safeStart, minOf(safeEnd, safeStart + 3.5), text))
+            }
         }
     }
     // Rapikan hasil Gemini: buang duplikat dan potong rentang yang saling tumpang tindih.
     val sorted = captions
         .filter { it.endSeconds > it.startSeconds }
         .sortedWith(compareBy<CaptionRange> { it.startSeconds }.thenBy { it.endSeconds })
-    val unique = sorted.fold(mutableListOf<CaptionRange>()) { acc, item ->
+    val unique = mutableListOf<CaptionRange>()
+    for (item in sorted) {
         val normalizedText = item.text.replace(Regex("\\s+"), " ").trim()
-        val previous = acc.lastOrNull()
-        if (normalizedText.isNotBlank() &&
-            (previous == null || previous.text.trim().equals(normalizedText, ignoreCase = true).not() ||
-                item.startSeconds - previous.startSeconds > 0.25)
-        ) acc.add(item.copy(text = normalizedText))
-        acc
+        if (normalizedText.isBlank()) continue
+        val previous = unique.lastOrNull()
+        if (previous != null && previous.text.equals(normalizedText, ignoreCase = true) &&
+            item.startSeconds <= previous.endSeconds + 0.20) {
+            unique[unique.lastIndex] = previous.copy(endSeconds = maxOf(previous.endSeconds, item.endSeconds))
+        } else {
+            unique.add(item.copy(text = normalizedText))
+        }
     }
-    // Jadwalkan subtitle satu per satu: tidak boleh ada dua rentang aktif bersamaan.
+    // Trim the earlier caption at the next caption's start; never shift a late caption forward.
     val nonOverlapping = mutableListOf<CaptionRange>()
-    var occupiedUntil = 0.0
-    for (item in unique) {
-        val start = maxOf(item.startSeconds, occupiedUntil + 0.06)
-        val end = item.endSeconds
-        if (end - start < 0.25) continue
-        nonOverlapping.add(item.copy(startSeconds = start, endSeconds = end))
-        occupiedUntil = end
+    for (index in unique.indices) {
+        val item = unique[index]
+        val nextStart = unique.getOrNull(index + 1)?.startSeconds
+        val safeEnd = minOf(item.endSeconds, nextStart?.minus(0.04) ?: item.endSeconds)
+        if (safeEnd - item.startSeconds < 0.20) continue
+        nonOverlapping.add(item.copy(endSeconds = safeEnd))
     }
     return nonOverlapping
     } finally {

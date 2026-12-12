@@ -134,7 +134,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #41 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #42 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -209,7 +209,7 @@ fun AutoClipApp() {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         InfoTile("Format", "MP4")
                         InfoTile("Deteksi", "Gemini AI")
-                        InfoTile("Durasi klip", "Maks. 30 dtk")
+                        InfoTile("Durasi klip", "15–45 dtk")
                     }
                 }
                 item {
@@ -296,6 +296,7 @@ private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, 
 suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, onProgress: (String) -> Unit = {}): List<Uri> {
     val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
     if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
+    onProgress("AI memilih ${clips.size} klip terbaik. Skor: ${clips.joinToString(", ") { it.score.toString() }}")
     val saved = mutableListOf<Uri>()
     val retriever = MediaMetadataRetriever()
     retriever.setDataSource(context, uri)
@@ -365,12 +366,12 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
         } finally { chunk.delete() }
     }
     val selected = mutableListOf<ClipRange>()
-    for (clip in allClips.sortedByDescending { it.score }) {
+    for (clip in allClips.distinctBy { it.startSeconds to it.durationSeconds }.sortedByDescending { it.score }) {
         val overlaps = selected.any {
             clip.startSeconds < it.startSeconds + it.durationSeconds &&
                 it.startSeconds < clip.startSeconds + clip.durationSeconds
         }
-        if (!overlaps) selected.add(clip)
+        if (!overlaps && clip.score >= 35) selected.add(clip)
         if (selected.size == 10) break
     }
     return selected.sortedBy { it.startSeconds }
@@ -447,7 +448,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     }
     if (!ready) error("Analisis video terlalu lama. Coba ulangi dengan jaringan stabil.")
     onProgress("AI sedang memilih momen terbaik dari bagian $part/$totalParts...")
-    val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 2 sampai 4 momen TERBAIK yang berbeda, masing-masing 15-45 detik, dengan hook kuat, tips, reaksi, cerita lucu, atau informasi bernilai. Pilih rentang kontinu, hindari jeda, intro/outro, bagian kosong, dan jangan pilih momen yang saling tumpang tindih. Waktu harus relatif terhadap awal potongan video ini (0 sampai $durationSeconds). Jangan mengarang kejadian. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"score":92,"reason":"hook kuat"}]}"""
+    val prompt = """Analisis video sumber berdurasi $durationSeconds detik untuk TikTok/Reels/Shorts Indonesia. Temukan 5 sampai 7 kandidat momen TERBAIK yang benar-benar berbeda, masing-masing 15-45 detik. Jangan berhenti setelah menemukan 2 atau 3. Cari momen tersebar sepanjang potongan video, bukan hanya di awal. Prioritaskan hook kuat dalam 3 detik pertama, emosi/reaksi nyata, cerita dengan payoff, tips praktis, opini tajam, atau informasi mengejutkan. Nilai tiap kandidat 1-100 berdasarkan daya tarik, kejelasan konteks, potensi ditonton sampai selesai, dan bisa dipahami tanpa bagian sebelumnya. Hindari jeda, intro/outro, bagian kosong, pengulangan, kalimat terpotong, dan momen yang saling tumpang tindih. Setiap kandidat harus punya awal dan akhir yang utuh. Waktu relatif terhadap awal potongan ini (0 sampai $durationSeconds). Jangan mengarang kejadian atau menaikkan skor tanpa alasan. Jika potongan memang tidak punya cukup momen, berikan kandidat valid sebanyak yang tersedia. Kembalikan HANYA JSON valid: {"clips":[{"start_seconds":12,"duration_seconds":28,"score":92,"reason":"hook kuat dan tips praktis"}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))
         .put(JSONObject().put("file_data", JSONObject().put("mime_type", mime).put("file_uri", fileUri))))))

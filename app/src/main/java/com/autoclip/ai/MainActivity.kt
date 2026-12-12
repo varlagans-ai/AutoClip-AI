@@ -161,7 +161,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #53 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("VERSI 0.1.1 • BETA", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)

@@ -119,7 +119,7 @@ fun AutoClipApp() {
                     Surface(color = Color(0xFF1B1D2A), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("MESIN AI GRATIS", color = Color(0xFF9B8CFF), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            Text("Gemini 2.5 Flash menganalisis isi video dan memilih momen menarik.", color = Color.White)
+                            Text("Gemini 3.5 Flash Lite menganalisis isi video dan memilih momen menarik.", color = Color.White)
                             OutlinedTextField(value = apiKey, onValueChange = {
                                 apiKey = it
                                 keySaved = false
@@ -278,7 +278,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
         val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
             .put(JSONObject().put("text", prompt))
             .put(JSONObject().put("file_data", JSONObject().put("mime_type", mime).put("file_uri", fileUri))))))
-        val ai = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
+        val ai = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; connectTimeout = 30000; readTimeout = 120000; doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }

@@ -56,6 +56,7 @@ fun AutoClipApp() {
     var isAnalyzing by remember { mutableStateOf(false) }
     var exportedUri by remember { mutableStateOf<Uri?>(null) }
     var apiKey by remember { mutableStateOf(context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).getString("gemini_api_key", "") ?: "") }
+    var keySaved by remember { mutableStateOf(apiKey.isNotBlank()) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -121,11 +122,21 @@ fun AutoClipApp() {
                             Text("Gemini 2.5 Flash menganalisis isi video dan memilih momen menarik.", color = Color.White)
                             OutlinedTextField(value = apiKey, onValueChange = {
                                 apiKey = it
-                                context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE).edit().putString("gemini_api_key", it).apply()
+                                keySaved = false
                             }, modifier = Modifier.fillMaxWidth(), label = { Text("Gemini API key") },
                                 placeholder = { Text("Tempel API key dari Google AI Studio") }, singleLine = true,
                                 visualTransformation = PasswordVisualTransformation())
-                            Text("Kunci disimpan di penyimpanan privat aplikasi. Video diunggah ke Google untuk dianalisis.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = {
+                                context.getSharedPreferences("autoclip_settings", android.content.Context.MODE_PRIVATE)
+                                    .edit().putString("gemini_api_key", apiKey.trim()).apply()
+                                apiKey = apiKey.trim()
+                                keySaved = apiKey.isNotBlank()
+                                status = if (keySaved) "Gemini API key berhasil disimpan." else "API key masih kosong."
+                            }, enabled = apiKey.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                                Text(if (keySaved) "API KEY TERSIMPAN" else "SIMPAN API KEY")
+                            }
+                            Text(if (keySaved) "API key tersimpan di penyimpanan privat aplikasi." else "Tempel API key, lalu tekan Simpan API Key.", color = if (keySaved) Color(0xFF65D6B2) else Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
+                            Text("Video diunggah ke Google untuk dianalisis.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

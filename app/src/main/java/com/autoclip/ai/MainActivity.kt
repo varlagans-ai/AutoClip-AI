@@ -160,7 +160,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #47 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #52 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -306,8 +306,8 @@ fun AutoClipApp() {
                             Text("Preview klip, potong bagian awal/akhir, atau hapus file dari galeri.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = { editorPicker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth()) { Text(if (editorUri == null) "PILIH KLIP UNTUK DIEDIT" else "GANTI KLIP") }
                             if (editorUri != null && editorDuration > 1000L) {
-                                AndroidView(factory = { ctx -> VideoView(ctx).apply { setVideoURI(editorUri); setOnPreparedListener { it.isLooping = true; start() } } },
-                                    update = { view -> if (view.tag != editorUri.toString()) { view.tag = editorUri.toString(); view.setVideoURI(editorUri); view.setOnPreparedListener { it.isLooping = true; start() } } },
+                                AndroidView(factory = { ctx -> VideoView(ctx).apply { setVideoURI(editorUri); setOnPreparedListener { player -> player.isLooping = true; this.start() } } },
+                                    update = { view -> if (view.tag != editorUri.toString()) { view.tag = editorUri.toString(); view.setVideoURI(editorUri); view.setOnPreparedListener { player -> player.isLooping = true; view.start() } } },
                                     modifier = Modifier.fillMaxWidth().height(210.dp))
                                 Text("Mulai: ${formatDuration(editorStart.toLong())}", color = Color.White)
                                 Slider(value = editorStart, onValueChange = { editorStart = it.coerceAtMost(editorEnd - 1000f) }, valueRange = 0f..(editorDuration - 1000L).toFloat())

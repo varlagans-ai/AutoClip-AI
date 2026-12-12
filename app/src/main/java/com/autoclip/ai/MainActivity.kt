@@ -33,8 +33,28 @@ import org.json.JSONArray
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.text.TextPaint
+import android.graphics.Typeface
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.CanvasOverlay
+import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ExportException
+import kotlin.coroutines.suspendCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
@@ -188,7 +208,7 @@ fun AutoClipApp() {
                                 Text("${exportedUris.size} file MP4 sudah masuk galeri.", color = Color(0xFF65D6B2))
                             }
                             Spacer(Modifier.height(8.dp))
-                            Text("Beta 0.4: AI mencari beberapa momen terbaik (hingga 10 klip). Subtitle otomatis dan crop 9:16 masih dalam pengembangan.",
+                            Text("Beta 0.5: AI memilih hingga 10 momen, membuat subtitle Bahasa Indonesia, dan mengekspor video vertikal 9:16.",
                                 color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -217,6 +237,11 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
         val temp = File(context.cacheDir, "autoclip_${System.currentTimeMillis()}_$index.mp4")
         try {
             trimMp4(context, uri, temp, startUs, endUs, rotation)
+            val captions = transcribeClipWithGemini(temp, apiKey, clip.durationSeconds)
+            val rendered = File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4")
+            try {
+                renderVerticalWithCaptions(context, temp, rendered, captions)
+            } finally { temp.delete() }
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "AutoClip_${index + 1}_${System.currentTimeMillis()}.mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -225,14 +250,14 @@ private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri,
             val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("tidak bisa membuat file klip ${index + 1} di galeri")
             try {
-                context.contentResolver.openOutputStream(outputUri)?.use { out -> temp.inputStream().use { it.copyTo(out) } }
+                context.contentResolver.openOutputStream(outputUri)?.use { out -> rendered.inputStream().use { it.copyTo(out) } }
                     ?: error("tidak bisa menyimpan klip ${index + 1}")
                 saved.add(outputUri)
             } catch (e: Exception) {
                 context.contentResolver.delete(outputUri, null, null)
                 throw e
             }
-        } finally { temp.delete() }
+        } finally { temp.delete(); File(context.cacheDir, "autoclip_render_${System.currentTimeMillis()}_$index.mp4").delete() }
     }
     return saved
 }
@@ -346,6 +371,160 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         if (clipDuration >= 10L) result.add(ClipRange(offsetSeconds + startSec, clipDuration, item.optString("reason")))
     }
     return result
+}
+
+
+private data class CaptionRange(val startSeconds: Double, val endSeconds: Double, val text: String)
+
+private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSeconds: Long): List<CaptionRange> {
+    val init = (URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 30000; doOutput = true
+        setRequestProperty("X-Goog-Upload-Protocol", "resumable")
+        setRequestProperty("X-Goog-Upload-Command", "start")
+        setRequestProperty("X-Goog-Upload-Header-Content-Length", local.length().toString())
+        setRequestProperty("X-Goog-Upload-Header-Content-Type", "video/mp4")
+        setRequestProperty("Content-Type", "application/json")
+    }
+    init.outputStream.use { it.write(JSONObject().put("file", JSONObject().put("display_name", "caption_${local.name}")).toString().toByteArray(Charsets.UTF_8)) }
+    val initCode = init.responseCode
+    if (initCode !in 200..299) {
+        val msg = init.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $initCode"
+        init.disconnect(); error("Upload subtitle gagal: $msg")
+    }
+    val uploadUrl = init.getHeaderField("X-Goog-Upload-URL") ?: error("URL upload subtitle tidak ditemukan")
+    init.disconnect()
+    val upload = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 180000; doOutput = true
+        setFixedLengthStreamingMode(local.length())
+        setRequestProperty("X-Goog-Upload-Offset", "0")
+        setRequestProperty("X-Goog-Upload-Command", "upload, finalize")
+        setRequestProperty("Content-Type", "video/mp4")
+    }
+    local.inputStream().use { input -> upload.outputStream.use { output -> input.copyTo(output) } }
+    val upCode = upload.responseCode
+    val upBody = (if (upCode in 200..299) upload.inputStream else upload.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+    upload.disconnect()
+    if (upCode !in 200..299) error("Upload untuk subtitle gagal: $upBody")
+    val file = JSONObject(upBody).optJSONObject("file") ?: JSONObject(upBody)
+    val name = file.optString("name")
+    val fileUri = file.optString("uri")
+    if (name.isBlank() || fileUri.isBlank()) error("File subtitle tidak terbaca")
+    var ready = false
+    for (i in 0 until 36) {
+        val check = URL("https://generativelanguage.googleapis.com/v1beta/$name?key=$apiKey").openConnection() as HttpURLConnection
+        check.connectTimeout = 20000; check.readTimeout = 20000
+        val code = check.responseCode
+        val body = (if (code in 200..299) check.inputStream else check.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        check.disconnect()
+        if (code !in 200..299) error("Cek file subtitle gagal: $body")
+        when (JSONObject(body).optString("state")) {
+            "ACTIVE" -> { ready = true; break }
+            "FAILED" -> error("Google gagal membaca audio klip")
+        }
+        Thread.sleep(4000)
+    }
+    if (!ready) error("Proses subtitle terlalu lama")
+    val prompt = """Dengarkan ucapan dalam video ini dan buat subtitle Bahasa Indonesia yang akurat. Jangan menerjemahkan jika pembicara memakai bahasa Indonesia. Pecah menjadi potongan pendek 2-7 kata yang mudah dibaca. Sertakan waktu mulai dan selesai dalam DETIK relatif terhadap awal klip (0 sampai $clipDurationSeconds). Jangan menebak kata yang tidak terdengar. Abaikan musik dan efek suara. Jika tidak ada ucapan, kembalikan array kosong. Kembalikan HANYA JSON valid: {"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}"""
+    val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
+        .put(JSONObject().put("text", prompt))
+        .put(JSONObject().put("file_data", JSONObject().put("mime_type", "video/mp4").put("file_uri", fileUri))))))
+    val ai = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 180000; doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+    }
+    ai.outputStream.use { it.write(req.toString().toByteArray(Charsets.UTF_8)) }
+    val code = ai.responseCode
+    val body = (if (code in 200..299) ai.inputStream else ai.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+    ai.disconnect()
+    if (code !in 200..299) error("Gemini subtitle error: $body")
+    val parts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+        ?: error("Gemini tidak mengembalikan subtitle")
+    val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
+    val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: error("Format subtitle tidak dikenali")
+    val array = JSONObject(json).optJSONArray("captions") ?: JSONArray()
+    val captions = mutableListOf<CaptionRange>()
+    for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i) ?: continue
+        val start = item.optDouble("start_seconds", Double.NaN)
+        val end = item.optDouble("end_seconds", Double.NaN)
+        val text = item.optString("text").trim()
+        if (start.isFinite() && end.isFinite() && start >= 0 && end > start && text.isNotBlank()) {
+            captions.add(CaptionRange(start.coerceAtLeast(0.0), end.coerceAtMost(clipDurationSeconds.toDouble()), text))
+        }
+    }
+    return captions.filter { it.endSeconds > it.startSeconds }.sortedBy { it.startSeconds }
+}
+
+@OptIn(UnstableApi::class)
+private class TimedCaptionOverlay(private val captions: List<CaptionRange>) : CanvasOverlay(true) {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD) }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeWidth = 7f }
+    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
+    override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        val sec = presentationTimeUs / 1_000_000.0
+        val caption = captions.firstOrNull { sec >= it.startSeconds && sec <= it.endSeconds } ?: return
+        val size = canvas.height * 0.047f
+        fill.textSize = size; stroke.textSize = size
+        val words = caption.text.split(Regex("\\s+"))
+        val lines = mutableListOf<String>()
+        var line = ""
+        for (word in words) {
+            val candidate = if (line.isEmpty()) word else "$line $word"
+            if (fill.measureText(candidate) > canvas.width * 0.84f && line.isNotEmpty()) { lines.add(line); line = word } else line = candidate
+        }
+        if (line.isNotEmpty()) lines.add(line)
+        val lineHeight = size * 1.18f
+        val centerY = canvas.height * 0.79f
+        val top = centerY - (lines.size * lineHeight) / 2f - size * 0.35f
+        val bottom = centerY + (lines.size * lineHeight) / 2f + size * 0.35f
+        canvas.drawRoundRect(RectF(canvas.width * 0.06f, top, canvas.width * 0.94f, bottom), 18f, 18f, panel)
+        lines.forEachIndexed { index, value ->
+            val y = centerY + (index - (lines.size - 1) / 2f) * lineHeight
+            canvas.drawText(value, canvas.width / 2f, y, stroke)
+            canvas.drawText(value, canvas.width / 2f, y, fill)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private suspend fun renderVerticalWithCaptions(context: android.content.Context, input: File, output: File, captions: List<CaptionRange>) {
+    val meta = MediaMetadataRetriever()
+    meta.setDataSource(input.absolutePath)
+    val width = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+    val height = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+    meta.release()
+    if (width <= 0 || height <= 0) error("Resolusi video tidak terbaca untuk crop 9:16")
+    val aspect = width.toFloat() / height.toFloat()
+    val target = 9f / 16f
+    val crop = if (aspect > target) {
+        val half = target / aspect
+        Crop(-half, half, -1f, 1f)
+    } else {
+        val half = aspect / target
+        Crop(-1f, 1f, -half, half)
+    }
+    val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop)
+    if (captions.isNotEmpty()) videoEffects.add(OverlayEffect(listOf(TimedCaptionOverlay(captions))))
+    val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
+        .setEffects(Effects(emptyList(), videoEffects))
+        .build()
+    withContext(Dispatchers.Main) {
+        suspendCoroutine<Unit> { continuation ->
+            val listener = object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    if (continuation.context[Job]?.isActive == true) continuation.resume(Unit)
+                }
+                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    if (continuation.context[Job]?.isActive == true) continuation.resumeWithException(exportException)
+                }
+            }
+            try {
+                val transformer = Transformer.Builder(context).addListener(listener).build()
+                transformer.start(edited, output.absolutePath)
+            } catch (e: Exception) { continuation.resumeWithException(e) }
+        }
+    }
+    if (!output.exists() || output.length() < 100_000L) error("Hasil render vertikal kosong atau terlalu kecil")
 }
 
 private fun frameDifference(a: android.graphics.Bitmap, b: android.graphics.Bitmap): Double {

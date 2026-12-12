@@ -793,8 +793,8 @@ private fun createClipExtrasWithGemini(
 Alasan momen: $reason
 Transkrip: $transcript
 Kebutuhan:
-- hook: \${if (includeHook) "buat satu kalimat hook maksimal 8 kata, spesifik, menarik, bukan clickbait palsu." else "isi string kosong."}
-- metadata: \${if (includeSocial) "buat judul spesifik, caption natural 1-2 kalimat, dan 5-8 hashtag relevan." else "isi title dan caption dengan string kosong serta hashtags dengan array kosong."}
+- hook: ${if (includeHook) "buat satu kalimat hook maksimal 8 kata, spesifik, menarik, bukan clickbait palsu." else "isi string kosong."}
+- metadata: ${if (includeSocial) "buat judul spesifik, caption natural 1-2 kalimat, dan 5-8 hashtag relevan." else "isi title dan caption dengan string kosong serta hashtags dengan array kosong."}
 Kembalikan HANYA JSON valid dengan bentuk: {"hook":"","title":"","caption":"","hashtags":[]}"""
     val request = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
     val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
@@ -809,7 +809,7 @@ Kembalikan HANYA JSON valid dengan bentuk: {"hook":"","title":"","caption":"","h
         val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?: error("Hook/metadata AI kosong")
         val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
-        val json = Regex("\\\\{[\\\\s\\\\S]*\\\\}").find(answer)?.value ?: error("Format hook/metadata tidak valid")
+        val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: error("Format hook/metadata tidak valid")
         return JSONObject(json)
     } finally {
         conn.disconnect()

@@ -1,6 +1,10 @@
 name: Daily AI Content Factory
 
 on:
+  push:
+    paths:
+      - ".github/workflows/daily-content-factory.yml"
+      - "content_factory/**"
   schedule:
     - cron: "0 1 * * *" # 08:00 WIB
   workflow_dispatch:

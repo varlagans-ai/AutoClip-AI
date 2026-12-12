@@ -24,6 +24,10 @@ class ClipProcessingService : Service() {
         const val ACTION_START = "com.autoclip.ai.action.START_CLIPPING"
         const val EXTRA_VIDEO_URI = "video_uri"
         const val EXTRA_API_KEY = "api_key"
+        const val EXTRA_SUBTITLES = "subtitles_enabled"
+        const val EXTRA_HOOK = "hook_enabled"
+        const val EXTRA_HOOK_TEXT = "hook_text_enabled"
+        const val EXTRA_SUBTITLE_STYLE = "subtitle_style"
         private const val CHANNEL_ID = "autoclip_processing"
         private const val NOTIFICATION_ID = 4107
         val processingState = mutableStateOf(false)
@@ -55,6 +59,10 @@ class ClipProcessingService : Service() {
         }
         val uriText = intent.getStringExtra(EXTRA_VIDEO_URI)
         val apiKey = intent.getStringExtra(EXTRA_API_KEY)
+        val subtitlesEnabled = intent.getBooleanExtra(EXTRA_SUBTITLES, true)
+        val hookEnabled = intent.getBooleanExtra(EXTRA_HOOK, true)
+        val hookTextEnabled = intent.getBooleanExtra(EXTRA_HOOK_TEXT, true)
+        val subtitleStyle = intent.getIntExtra(EXTRA_SUBTITLE_STYLE, 0)
         if (uriText.isNullOrBlank() || apiKey.isNullOrBlank()) {
             processingState.value = false
             stopSelf(startId)
@@ -67,7 +75,7 @@ class ClipProcessingService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("Menyiapkan pemrosesan video...", true))
         serviceScope.launch {
             try {
-                val results = analyzeAndExport(applicationContext, Uri.parse(uriText), apiKey) { message ->
+                val results = analyzeAndExport(applicationContext, Uri.parse(uriText), apiKey, subtitlesEnabled, hookEnabled, hookTextEnabled, subtitleStyle) { message ->
                     progressMessage.value = message
                     progressPercent.intValue = estimateProgress(message)
                     manager.notify(NOTIFICATION_ID, buildNotification(message + " (" + progressPercent.intValue + "%)", true))

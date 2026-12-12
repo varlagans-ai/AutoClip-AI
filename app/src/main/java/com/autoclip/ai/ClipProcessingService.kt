@@ -1,0 +1,105 @@
+package com.autoclip.ai
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class ClipProcessingService : Service() {
+    companion object {
+        const val ACTION_START = "com.autoclip.ai.action.START_CLIPPING"
+        const val EXTRA_VIDEO_URI = "video_uri"
+        const val EXTRA_API_KEY = "api_key"
+        private const val CHANNEL_ID = "autoclip_processing"
+        private const val NOTIFICATION_ID = 4107
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var manager: NotificationManager
+
+    override fun onCreate() {
+        super.onCreate()
+        manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Proses AutoClip AI", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Status analisis dan pembuatan klip video"
+                    setShowBadge(false)
+                }
+            )
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != ACTION_START) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val uriText = intent.getStringExtra(EXTRA_VIDEO_URI)
+        val apiKey = intent.getStringExtra(EXTRA_API_KEY)
+        if (uriText.isNullOrBlank() || apiKey.isNullOrBlank()) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        startForeground(NOTIFICATION_ID, buildNotification("Menyiapkan pemrosesan video...", true))
+        serviceScope.launch {
+            try {
+                val results = analyzeAndExport(applicationContext, Uri.parse(uriText), apiKey) { message ->
+                    manager.notify(NOTIFICATION_ID, buildNotification(message, true))
+                }
+                val message = if (results.isEmpty()) {
+                    "Proses selesai, tetapi tidak ada klip yang berhasil disimpan."
+                } else {
+                    "Selesai! ${results.size} klip tersimpan di Movies/AutoClip AI."
+                }
+                manager.notify(NOTIFICATION_ID, buildNotification(message, false, true))
+            } catch (error: Exception) {
+                val message = error.message?.take(180) ?: "Terjadi kesalahan saat memproses video."
+                manager.notify(NOTIFICATION_ID, buildNotification("Gagal: $message", false, true))
+            } finally {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelf(startId)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun buildNotification(message: String, ongoing: Boolean, completed: Boolean = false): Notification {
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(if (completed) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_sys_upload)
+            .setContentTitle("AutoClip AI")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setContentIntent(openApp)
+            .setOnlyAlertOnce(!completed)
+            .setOngoing(ongoing)
+            .setAutoCancel(completed)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setProgress(0, 0, ongoing)
+            .build()
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}

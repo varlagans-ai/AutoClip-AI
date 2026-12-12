@@ -37,11 +37,14 @@ jobs:
         run: python content_factory/video_factory.py
 
       - name: Send video to Telegram (if configured)
-        if: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram belum dikonfigurasi; video akan tersedia sebagai artifact."
+            exit 0
+          fi
           CAPTION="$(cat output/caption.txt)"
           curl --fail --silent --show-error \
             -F chat_id="$TELEGRAM_CHAT_ID" \

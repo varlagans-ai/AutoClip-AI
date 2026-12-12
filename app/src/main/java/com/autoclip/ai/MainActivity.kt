@@ -218,7 +218,7 @@ fun AutoClipApp() {
     }
 }
 
-private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String)
+private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
 
 private suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String): List<Uri> {
     val clips = analyzeVideoWithGemini(context, uri, apiKey)
@@ -280,7 +280,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
         } finally { chunk.delete() }
     }
     val selected = mutableListOf<ClipRange>()
-    for (clip in allClips.sortedByDescending { it.durationSeconds }) {
+    for (clip in allClips.sortedByDescending { it.score }) {
         val overlaps = selected.any {
             clip.startSeconds < it.startSeconds + it.durationSeconds &&
                 it.startSeconds < clip.startSeconds + clip.durationSeconds
@@ -366,7 +366,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         if (!start.isFinite() || !duration.isFinite() || start < 0 || duration < 10) continue
         val startSec = start.toLong().coerceIn(0L, durationSeconds - 1L)
         val clipDuration = duration.toLong().coerceIn(10L, 45L).coerceAtMost(durationSeconds - startSec)
-        if (clipDuration >= 10L) result.add(ClipRange(offsetSeconds + startSec, clipDuration, item.optString("reason")))
+        if (clipDuration >= 10L) result.add(ClipRange(offsetSeconds + startSec, clipDuration, item.optString("reason"), item.optInt("score", 50).coerceIn(1, 100)))
     }
     return result
 }

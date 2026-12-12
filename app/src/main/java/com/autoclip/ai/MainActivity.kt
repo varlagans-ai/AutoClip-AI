@@ -397,11 +397,15 @@ fun AutoClipApp() {
     }
 }
 
-private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
+private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0, val sourceFileUri: String = "", val sourceFileName: String = "", val sourceMimeType: String = "video/mp4", val sourceChunkOffsetSeconds: Long = 0L)
 
 suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, socialTextEnabled: Boolean = true, outputHeight: Int = 1920, onProgress: (String) -> Unit = {}): List<Uri> {
-    val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
-    if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
+    val remoteFiles = mutableMapOf<String, String>()
+    val clips = analyzeVideoWithGemini(context, uri, apiKey, remoteFiles, onProgress)
+    if (clips.isEmpty()) {
+        remoteFiles.forEach { (name, _) -> deleteGeminiFile(name, apiKey) }
+        error("AI tidak menemukan momen yang layak dijadikan klip.")
+    }
     onProgress("AI memilih ${clips.size} klip terbaik. Skor: ${clips.joinToString(", ") { it.score.toString() }}")
     val saved = mutableListOf<Uri>()
     val retriever = MediaMetadataRetriever()
@@ -429,7 +433,7 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
             }
             val captions = if (subtitlesEnabled || hookEnabled || socialTextEnabled) {
                 onProgress("Klip ${index + 1}/${clips.size}: membaca ucapan untuk subtitle dan hook...")
-                transcribeClipWithGemini(temp, apiKey, actualClipDurationSeconds)
+                transcribeClipWithGemini(clip.sourceFileUri, clip.sourceMimeType, apiKey, clip.startSeconds - clip.sourceChunkOffsetSeconds, actualClipDurationSeconds)
             } else emptyList()
             var hook: String? = null
             if (hookEnabled || socialTextEnabled) {
@@ -461,10 +465,11 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
             }
         } finally { temp.delete(); rendered.delete() }
     }
+    remoteFiles.forEach { (name, _) -> deleteGeminiFile(name, apiKey) }
     return saved
 }
 
-private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, apiKey: String, onProgress: (String) -> Unit = {}): List<ClipRange> {
+private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, apiKey: String, remoteFiles: MutableMap<String, String>, onProgress: (String) -> Unit = {}): List<ClipRange> {
     val meta = MediaMetadataRetriever()
     meta.setDataSource(context, uri)
     val totalSeconds = (meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000L
@@ -483,7 +488,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
             onProgress("Memotong video bagian $part/$chunkCount...")
             trimMp4(context, uri, chunk, offset * 1_000_000L, (offset + length) * 1_000_000L, rotation)
             onProgress("Potongan $part/$chunkCount siap (${chunk.length() / (1024 * 1024)} MB). Menyiapkan upload...")
-            allClips.addAll(uploadAndAnalyzeGeminiChunk(chunk, apiKey, offset, length, part, chunkCount, onProgress))
+            allClips.addAll(uploadAndAnalyzeGeminiChunk(chunk, apiKey, offset, length, part, chunkCount, remoteFiles, onProgress))
         } finally { chunk.delete() }
     }
     val selected = mutableListOf<ClipRange>()
@@ -498,7 +503,7 @@ private fun analyzeVideoWithGemini(context: android.content.Context, uri: Uri, a
     return selected.sortedBy { it.startSeconds }
 }
 
-private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSeconds: Long, durationSeconds: Long, part: Int, totalParts: Int, onProgress: (String) -> Unit): List<ClipRange> {
+private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSeconds: Long, durationSeconds: Long, part: Int, totalParts: Int, remoteFiles: MutableMap<String, String>, onProgress: (String) -> Unit): List<ClipRange> {
     if (!local.exists() || local.length() == 0L) error("potongan video kosong")
     val init = (URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"; connectTimeout = 30000; readTimeout = 30000; doOutput = true
@@ -553,6 +558,7 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
     val fileUri = file.optString("uri")
     val mime = file.optString("mimeType", "video/mp4")
     if (name.isBlank() || fileUri.isBlank()) error("Respons upload Gemini tidak lengkap")
+    remoteFiles[name] = fileUri
     try {
     var ready = false
     for (i in 0 until 48) {
@@ -602,11 +608,13 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         val safeStartMax = (durationSeconds - targetDuration).coerceAtLeast(0L)
         val candidateCenter = start + (duration.coerceIn(8.0, 90.0) / 2.0)
         val normalizedStart = (candidateCenter - targetDuration / 2.0).toLong().coerceIn(0L, safeStartMax)
-        result.add(ClipRange(offsetSeconds + normalizedStart, targetDuration, item.optString("reason"), item.optInt("score", 50).coerceIn(1, 100)))
+        result.add(ClipRange(offsetSeconds + normalizedStart, targetDuration, item.optString("reason"), item.optInt("score", 50).coerceIn(1, 100), fileUri, name, mime, offsetSeconds))
     }
     return result
-    } finally {
+    } catch (error: Exception) {
         deleteGeminiFile(name, apiKey)
+        remoteFiles.remove(name)
+        throw error
     }
 }
 
@@ -653,59 +661,11 @@ private fun logGeminiUsage(responseBody: String, operation: String) {
 
 private data class CaptionRange(val startSeconds: Double, val endSeconds: Double, val text: String)
 
-private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSeconds: Double): List<CaptionRange> {
-    val init = (URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 30000; doOutput = true
-        setRequestProperty("X-Goog-Upload-Protocol", "resumable")
-        setRequestProperty("X-Goog-Upload-Command", "start")
-        setRequestProperty("X-Goog-Upload-Header-Content-Length", local.length().toString())
-        setRequestProperty("X-Goog-Upload-Header-Content-Type", "video/mp4")
-        setRequestProperty("Content-Type", "application/json")
-    }
-    init.outputStream.use { it.write(JSONObject().put("file", JSONObject().put("display_name", "caption_${local.name}")).toString().toByteArray(Charsets.UTF_8)) }
-    val initCode = init.responseCode
-    if (initCode !in 200..299) {
-        val msg = init.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $initCode"
-        init.disconnect(); error("Upload subtitle gagal: $msg")
-    }
-    val uploadUrl = init.getHeaderField("X-Goog-Upload-URL") ?: error("URL upload subtitle tidak ditemukan")
-    init.disconnect()
-    val upload = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"; connectTimeout = 30000; readTimeout = 180000; doOutput = true
-        setFixedLengthStreamingMode(local.length())
-        setRequestProperty("X-Goog-Upload-Offset", "0")
-        setRequestProperty("X-Goog-Upload-Command", "upload, finalize")
-        setRequestProperty("Content-Type", "video/mp4")
-    }
-    local.inputStream().use { input -> upload.outputStream.use { output -> input.copyTo(output) } }
-    val upCode = upload.responseCode
-    val upBody = (if (upCode in 200..299) upload.inputStream else upload.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-    upload.disconnect()
-    if (upCode !in 200..299) error("Upload untuk subtitle gagal: $upBody")
-    val file = JSONObject(upBody).optJSONObject("file") ?: JSONObject(upBody)
-    val name = file.optString("name")
-    val fileUri = file.optString("uri")
-    if (name.isBlank() || fileUri.isBlank()) error("File subtitle tidak terbaca")
-    try {
-    var ready = false
-    for (i in 0 until 36) {
-        val check = URL("https://generativelanguage.googleapis.com/v1beta/$name?key=$apiKey").openConnection() as HttpURLConnection
-        check.connectTimeout = 20000; check.readTimeout = 20000
-        val code = check.responseCode
-        val body = (if (code in 200..299) check.inputStream else check.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-        check.disconnect()
-        if (code !in 200..299) error("Cek file subtitle gagal: $body")
-        when (JSONObject(body).optString("state")) {
-            "ACTIVE" -> { ready = true; break }
-            "FAILED" -> error("Google gagal membaca audio klip")
-        }
-        Thread.sleep(4000)
-    }
-    if (!ready) error("Proses subtitle terlalu lama")
-    val prompt = """Dengarkan ucapan dalam video ini dan buat subtitle Bahasa Indonesia yang akurat. Jangan menerjemahkan jika pembicara memakai bahasa Indonesia. Pecah menjadi potongan pendek 2-7 kata yang mudah dibaca. Sertakan waktu mulai dan selesai dalam DETIK relatif terhadap awal klip (0 sampai ${"%.2f".format(java.util.Locale.US, clipDurationSeconds)}). Setiap subtitle hanya 2-7 kata, idealnya tampil 0,5-3 detik dan harus mengikuti waktu ucapan dengan akurat. Jangan menebak kata yang tidak terdengar. Abaikan musik dan efek suara. Jika tidak ada ucapan, kembalikan array kosong. Kembalikan HANYA JSON valid: {"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}"""
+private fun transcribeClipWithGemini(fileUri: String, mimeType: String, apiKey: String, clipStartSeconds: Long, clipDurationSeconds: Double): List<CaptionRange> {
+    val prompt = """Dengarkan ucapan dalam video ini HANYA pada rentang waktu ${"%.2f".format(java.util.Locale.US, clipStartSeconds)} sampai ${"%.2f".format(java.util.Locale.US, clipStartSeconds + clipDurationSeconds)} detik. Buat subtitle Bahasa Indonesia yang akurat untuk rentang tersebut saja. Jangan menerjemahkan jika pembicara memakai bahasa Indonesia. Pecah menjadi potongan pendek 2-7 kata. Sertakan waktu mulai dan selesai dalam DETIK relatif terhadap awal rentang klip (0 sampai ${"%.2f".format(java.util.Locale.US, clipDurationSeconds)}), bukan waktu video sumber. Setiap subtitle idealnya tampil 0,5-3 detik. Jangan menebak kata yang tidak terdengar. Abaikan musik dan efek suara. Jika tidak ada ucapan, kembalikan array kosong. Kembalikan HANYA JSON valid: {"captions":[{"start_seconds":0.4,"end_seconds":1.8,"text":"Halo semuanya"}]}"""
     val req = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", prompt))
-        .put(JSONObject().put("file_data", JSONObject().put("mime_type", "video/mp4").put("file_uri", fileUri))))))
+        .put(JSONObject().put("file_data", JSONObject().put("mime_type", mimeType).put("file_uri", fileUri))))))
     val ai = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"; connectTimeout = 30000; readTimeout = 180000; doOutput = true
         setRequestProperty("Content-Type", "application/json")
@@ -761,9 +721,7 @@ private fun transcribeClipWithGemini(local: File, apiKey: String, clipDurationSe
         nonOverlapping.add(item.copy(endSeconds = safeEnd))
     }
     return nonOverlapping
-    } finally {
-        deleteGeminiFile(name, apiKey)
-    }
+
 }
 
 @OptIn(UnstableApi::class)

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.VideoView
 import androidx.compose.ui.text.font.FontWeight
@@ -147,7 +148,7 @@ fun AutoClipApp() {
             ) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.AutoAwesome, null, tint = Color(0xFF9B8CFF))
+                        androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_autoclip_logo), contentDescription = "Logo AutoClip AI", modifier = Modifier.size(42.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("AUTOCLIP AI", style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Black, color = Color.White)
@@ -159,7 +160,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #46 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #47 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)

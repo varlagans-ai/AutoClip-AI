@@ -46,6 +46,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Transformer
@@ -501,7 +502,7 @@ private suspend fun renderVerticalWithCaptions(context: android.content.Context,
         val half = aspect / target
         Crop(-1f, 1f, -half, half)
     }
-    val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop)
+    val videoEffects = mutableListOf<androidx.media3.common.Effect>(crop, Presentation.createForHeight(1920))
     if (captions.isNotEmpty()) videoEffects.add(OverlayEffect(listOf(TimedCaptionOverlay(captions))))
     val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
         .setEffects(Effects(emptyList(), videoEffects))

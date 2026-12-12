@@ -591,8 +591,10 @@ private fun uploadAndAnalyzeGeminiChunk(local: File, apiKey: String, offsetSecon
         if (clipDuration >= 10L) result.add(ClipRange(offsetSeconds + startSec, clipDuration, item.optString("reason"), item.optInt("score", 50).coerceIn(1, 100)))
     }
     return result
+    } finally {
+        deleteGeminiFile(name, apiKey)
+    }
 }
-
 
 
 private fun deleteGeminiFile(name: String, apiKey: String) {

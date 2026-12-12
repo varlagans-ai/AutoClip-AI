@@ -87,6 +87,7 @@ fun AutoClipApp() {
     var subtitlesEnabled by remember { mutableStateOf(settings.getBoolean("subtitles_enabled", true)) }
     var hookEnabled by remember { mutableStateOf(settings.getBoolean("hook_enabled", true)) }
     var hookTextEnabled by remember { mutableStateOf(settings.getBoolean("hook_text_enabled", true)) }
+    var socialTextEnabled by remember { mutableStateOf(settings.getBoolean("social_text_enabled", true)) }
     var subtitleStyle by remember { mutableIntStateOf(settings.getInt("subtitle_style", 0)) }
     fun saveOption(key: String, value: Any) {
         val editor = settings.edit()
@@ -134,7 +135,7 @@ fun AutoClipApp() {
                     }
                 }
                 item {
-                    Text("BUILD #42 • VERSI TES", color = Color(0xFF65D6B2),
+                    Text("BUILD #43 • VERSI TES", color = Color(0xFF65D6B2),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text("AI membaca isi video, memilih momen menarik, lalu membuat klip MP4.",
                         color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodyMedium)
@@ -194,6 +195,10 @@ fun AutoClipApp() {
                                 Column(Modifier.weight(1f)) { Text("Subtitle otomatis", color = Color.White, fontWeight = FontWeight.SemiBold); Text("Subtitle Bahasa Indonesia dengan waktu berurutan.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall) }
                                 Switch(checked = subtitlesEnabled, onCheckedChange = { subtitlesEnabled = it; saveOption("subtitles_enabled", it) })
                             }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text("Judul, caption & hashtag AI", color = Color.White, fontWeight = FontWeight.SemiBold); Text("Buat teks siap salin untuk TikTok/Reels di setiap klip.", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.bodySmall) }
+                                Switch(checked = socialTextEnabled, onCheckedChange = { socialTextEnabled = it; saveOption("social_text_enabled", it) })
+                            }
                             Text("GAYA SUBTITLE", color = Color(0xFFB8B9C8), style = MaterialTheme.typography.labelSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(selected = subtitleStyle == 0, onClick = { subtitleStyle = 0; saveOption("subtitle_style", 0) }, label = { Text("POP BOLD") })
@@ -233,6 +238,7 @@ fun AutoClipApp() {
                                 putExtra(ClipProcessingService.EXTRA_HOOK, hookEnabled)
                                 putExtra(ClipProcessingService.EXTRA_HOOK_TEXT, hookTextEnabled)
                                 putExtra(ClipProcessingService.EXTRA_SUBTITLE_STYLE, subtitleStyle)
+                                putExtra(ClipProcessingService.EXTRA_SOCIAL_TEXT, socialTextEnabled)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent)
@@ -293,7 +299,7 @@ fun AutoClipApp() {
 
 private data class ClipRange(val startSeconds: Long, val durationSeconds: Long, val reason: String, val score: Int = 0)
 
-suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, onProgress: (String) -> Unit = {}): List<Uri> {
+suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey: String, subtitlesEnabled: Boolean = true, hookEnabled: Boolean = true, hookTextEnabled: Boolean = true, subtitleStyle: Int = 0, socialTextEnabled: Boolean = true, onProgress: (String) -> Unit = {}): List<Uri> {
     val clips = analyzeVideoWithGemini(context, uri, apiKey, onProgress)
     if (clips.isEmpty()) error("AI tidak menemukan momen yang layak dijadikan klip.")
     onProgress("AI memilih ${clips.size} klip terbaik. Skor: ${clips.joinToString(", ") { it.score.toString() }}")
@@ -321,6 +327,15 @@ suspend fun analyzeAndExport(context: android.content.Context, uri: Uri, apiKey:
                 onProgress("Klip ${index + 1}/${clips.size}: mencari hook pembuka...")
                 findHookWithGemini(apiKey, captions, clip.reason)
             } else null
+            if (socialTextEnabled) {
+                onProgress("Klip ${index + 1}/${clips.size}: membuat judul, caption & hashtag...")
+                try {
+                    val social = createSocialMetadataWithGemini(apiKey, captions, clip.reason, hook)
+                    saveSocialMetadata(context, index + 1, social)
+                } catch (_: Exception) {
+                    onProgress("Klip ${index + 1}: metadata gagal dibuat; ekspor video tetap dilanjutkan.")
+                }
+            }
             onProgress("Klip ${index + 1}/${clips.size}: render vertikal 9:16...")
             renderVerticalWithCaptions(context, temp, rendered, if (subtitlesEnabled) captions else emptyList(), if (hookTextEnabled) hook else null, subtitleStyle)
             val values = ContentValues().apply {
@@ -640,6 +655,49 @@ private class TimedCaptionOverlay(private val captions: List<CaptionRange>, priv
     }
 }
 
+
+
+private fun createSocialMetadataWithGemini(apiKey: String, captions: List<CaptionRange>, reason: String, hook: String?): JSONObject {
+    val transcript = captions.joinToString(" ") { it.text }.take(5000)
+    val prompt = """Buat metadata posting video pendek berbahasa Indonesia. Judul spesifik dan menarik, caption natural 1-2 kalimat, 5-8 hashtag relevan. Jangan clickbait palsu atau mengarang fakta. Kembalikan HANYA JSON: {"title":"...","caption":"...","hashtags":["#...","#..."]}.
+Alasan klip: $reason
+Hook: ${hook.orEmpty()}
+Transkrip: $transcript"""
+    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+    val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+    }
+    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    val code = conn.responseCode
+    val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+    conn.disconnect()
+    if (code !in 200..299) error("Metadata AI HTTP $code")
+    val parts = JSONObject(response).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: error("Metadata AI kosong")
+    val answer = (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
+    val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: error("Format metadata tidak valid")
+    return JSONObject(json)
+}
+
+private fun saveSocialMetadata(context: android.content.Context, index: Int, data: JSONObject) {
+    val title = data.optString("title", "Klip menarik").take(100)
+    val caption = data.optString("caption", "").take(500)
+    val tags = data.optJSONArray("hashtags") ?: JSONArray()
+    val hashtags = (0 until tags.length()).map { tags.optString(it) }.filter { it.startsWith("#") }.take(10)
+    val content = "JUDUL\\n$title\\n\\nCAPTION\\n$caption\\n\\nHASHTAG\\n${hashtags.joinToString(" ")}\\n"
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, "AutoClip_${index}_caption.txt")
+        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Downloads.RELATIVE_PATH, "Download/AutoClip AI")
+    }
+    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Tidak bisa membuat file caption")
+    try {
+        context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(content) } ?: error("Tidak bisa menyimpan caption")
+    } catch (e: Exception) {
+        context.contentResolver.delete(uri, null, null)
+        throw e
+    }
+}
 
 private fun findHookWithGemini(apiKey: String, captions: List<CaptionRange>, reason: String): String? {
     val transcript = captions.joinToString(" ") { it.text }.take(5000)

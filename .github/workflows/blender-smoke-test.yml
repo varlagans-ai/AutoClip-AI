@@ -2,9 +2,8 @@ name: Blender Clay Render Test
 
 on:
   push:
-    paths:
-      - "blender_test/**"
-      - ".github/workflows/blender-smoke-test.yml"
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
